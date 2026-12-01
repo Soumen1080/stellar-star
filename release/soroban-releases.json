@@ -1,0 +1,102 @@
+{
+  "$comment": "Canonical Soroban release governance metadata (#482). Tracks ABI/storage versions, deployed contract IDs, WASM SHA-256 digests, migration plans, and multisig/timelock governance policy.",
+  "schemaVersion": 1,
+  "governancePolicy": {
+    "minThreshold": 2,
+    "minTimelockSeconds": 3600,
+    "requiredSigners": ["@contracts-lead", "@security-lead", "@release-mgmt"]
+  },
+  "activeNetwork": "TESTNET",
+  "releases": {
+    "TESTNET": {
+      "releaseId": "settlex-v0.2.0-testnet-3",
+      "network": "TESTNET",
+      "contractId": "CBS2BJQ4ZC2ZSAZ5XS47BGC6Q7VTMJA4SE2PVHFXGXAZI5ES6H645WHO",
+      "poolContractId": "CB3Q76LAK4F7FZZ47ZMSQ5OEBW4I2O4F373K7N6EWW6GEXC5GZ26K7L7",
+      "settlementAssetId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "wasmSha256": "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
+      "abi": {
+        "abiVersion": 3,
+        "methods": [
+          { "name": "init", "params": ["Address", "Address", "Vec<BytesN<32>>", "u32", "Address"], "returnType": "void" },
+          { "name": "set_oracle_signers", "params": ["Vec<BytesN<32>>", "u32"], "returnType": "void" },
+          { "name": "get_oracle_signers", "params": [], "returnType": "Vec<BytesN<32>>" },
+          { "name": "get_oracle_threshold", "params": [], "returnType": "u32" },
+          { "name": "get_settlement_asset", "params": [], "returnType": "Address" },
+          { "name": "is_nonce_used", "params": ["BytesN<32>"], "returnType": "bool" },
+          { "name": "set_pool_contract", "params": ["Address"], "returnType": "void" },
+          { "name": "get_pool_contract", "params": [], "returnType": "Address" },
+          { "name": "record_payment", "params": ["String", "String", "Address", "Address", "i128", "String", "Attestation"], "returnType": "void" },
+          { "name": "get_payments", "params": ["String"], "returnType": "Vec<PaymentRecord>" },
+          { "name": "is_paid", "params": ["String", "Address"], "returnType": "bool" },
+          { "name": "get_version", "params": [], "returnType": "u32" },
+          { "name": "get_abi_version", "params": [], "returnType": "u32" },
+          { "name": "get_release_info", "params": [], "returnType": "ContractReleaseInfo" },
+          { "name": "migrate_storage", "params": [], "returnType": "void" }
+        ],
+        "errorCodes": {
+          "InvalidAmount": 1,
+          "AlreadyPaid": 2,
+          "EmptyId": 3,
+          "AlreadyInitialized": 4,
+          "NotInitialized": 5,
+          "InvalidActor": 6,
+          "IdTooLong": 7,
+          "AmountTooLarge": 8,
+          "VersionMismatch": 9,
+          "TxHashTooLong": 10,
+          "AttestationExpired": 11,
+          "AttestationReplayed": 12,
+          "AttestationTtlTooLong": 13,
+          "AssetMismatch": 14,
+          "UnknownStorageVersion": 15,
+          "InvalidSignerSet": 16
+        }
+      },
+      "storage": {
+        "storageVersion": 3,
+        "minCompatibleVersion": 2,
+        "keys": [
+          "TripPayments(String)",
+          "ExpensePaid(String, Address)",
+          "Admin",
+          "PoolContract",
+          "Version",
+          "OracleSigners",
+          "OracleThreshold",
+          "SettlementAsset",
+          "UsedNonce(BytesN<32>)"
+        ],
+        "structs": {
+          "PaymentRecord": ["expense_id", "payer", "member", "amount", "tx_hash", "timestamp"],
+          "ContractReleaseInfo": ["abi_version", "storage_version"]
+        }
+      },
+      "pool": {
+        "abiVersion": 2,
+        "storageVersion": 2,
+        "minCompatibleVersion": 1
+      },
+      "migration": {
+        "required": true,
+        "entrypoint": "migrate_storage",
+        "idempotent": true,
+        "forwardCompatible": true,
+        "revertSupported": true,
+        "revertProcedure": "Re-point deployment metadata to previous WASM hash; v2+v3 instance storage keys remain readable."
+      },
+      "timelock": {
+        "minDelaySeconds": 3600,
+        "proposedAt": "2026-10-18T10:00:00.000Z",
+        "executableAt": "2026-10-18T11:30:00.000Z"
+      },
+      "multisig": {
+        "threshold": 2,
+        "approvals": [
+          { "signer": "@contracts-lead", "signature": "con-sig-30fa8e7", "signedAt": "2026-10-18T10:15:00.000Z" },
+          { "signer": "@security-lead", "signature": "sec-sig-7a91e4c", "signedAt": "2026-10-18T10:30:00.000Z" }
+        ]
+      }
+    }
+  }
+}

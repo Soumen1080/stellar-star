@@ -33,6 +33,14 @@ import type {
 } from "@/types/contract";
 import { ContractErrorCode, PoolErrorCode } from "@/types/contract";
 import { getCachedPoolContractId, invalidateContractMetadataCache } from "@/lib/stellar/cache";
+import { publicEnv } from "@/lib/config/publicEnv";
+import {
+  assertSafeContractRelease,
+  verifyDeployedContractRelease,
+  type DeployedReleaseExpectation,
+  type ObservedContractState,
+  type ReleaseVerificationResult,
+} from "@/lib/stellar/releaseGovernance";
 
 export { invalidateContractMetadataCache };
 
@@ -429,6 +437,54 @@ function attestationToScVal(attestation: Attestation): xdr.ScVal {
   ]);
 }
 
+export interface ContractReleaseGuard {
+  expected: DeployedReleaseExpectation;
+  observed?: Partial<ObservedContractState>;
+}
+
+function getConfiguredReleaseExpectation(): DeployedReleaseExpectation | null {
+  const hasConfig = Boolean(
+    publicEnv.expectedContractId ||
+      publicEnv.expectedPoolContractId ||
+      publicEnv.expectedWasmSha256 ||
+      publicEnv.expectedAbiVersion ||
+      publicEnv.expectedStorageVersion,
+  );
+  if (!hasConfig) return null;
+  const abiVersion = publicEnv.expectedAbiVersion ? Number(publicEnv.expectedAbiVersion) : undefined;
+  const storageVersion = publicEnv.expectedStorageVersion ? Number(publicEnv.expectedStorageVersion) : undefined;
+  return {
+    ...(publicEnv.expectedContractId ? { contractId: publicEnv.expectedContractId } : {}),
+    ...(publicEnv.expectedPoolContractId ? { poolContractId: publicEnv.expectedPoolContractId } : {}),
+    ...(SETTLEMENT_ASSET_ID ? { settlementAssetId: SETTLEMENT_ASSET_ID } : {}),
+    ...(publicEnv.expectedWasmSha256 ? { wasmSha256: publicEnv.expectedWasmSha256 } : {}),
+    ...(abiVersion !== undefined && Number.isFinite(abiVersion) ? { abiVersion } : {}),
+    ...(storageVersion !== undefined && Number.isFinite(storageVersion) ? { storageVersion } : {}),
+  };
+}
+
+function enforceReleaseGuard(
+  releaseGuard?: ContractReleaseGuard,
+  extraObserved?: Partial<ObservedContractState>,
+): void {
+  const expected = releaseGuard?.expected ?? getConfiguredReleaseExpectation();
+  if (!expected) return;
+
+  const observed: ObservedContractState = {
+    contractId: releaseGuard?.observed?.contractId ?? extraObserved?.contractId ?? CONTRACT_ID,
+    poolContractId: releaseGuard?.observed?.poolContractId ?? extraObserved?.poolContractId,
+    settlementAssetId:
+      releaseGuard?.observed?.settlementAssetId ??
+      extraObserved?.settlementAssetId ??
+      (SETTLEMENT_ASSET_ID || undefined),
+    wasmSha256: releaseGuard?.observed?.wasmSha256 ?? extraObserved?.wasmSha256,
+    abiVersion: releaseGuard?.observed?.abiVersion ?? extraObserved?.abiVersion,
+    storageVersion: releaseGuard?.observed?.storageVersion ?? extraObserved?.storageVersion,
+  };
+
+  assertSafeContractRelease(observed, expected);
+}
+
 export interface RecordPaymentParams {
   requestId?: string;
   memberPublicKey: string;
@@ -442,6 +498,7 @@ export interface RecordPaymentParams {
    * any `record_payment` without one, which is the point of the whole seam.
    */
   attestation: Attestation;
+  releaseGuard?: ContractReleaseGuard;
   onStatus?: (step: "simulating" | "signing" | "sending" | "confirming") => void;
 }
 
@@ -582,14 +639,17 @@ export async function depositPoolBalance(
   amountXlm: string,
   onStatus?: (step: "simulating" | "signing" | "sending" | "confirming") => void,
   assetId: string = SETTLEMENT_ASSET_ID,
+  releaseGuard?: ContractReleaseGuard,
 ): Promise<DepositPoolResult> {
   if (!contractReady("depositPoolBalance")) {
     return { success: false, error: "Contract not configured." };
   }
 
   try {
+    enforceReleaseGuard(releaseGuard, { settlementAssetId: assetId || undefined });
     const account = await loadAccount(memberPublicKey);
     const poolContractId = await getPoolContractId(memberPublicKey);
+    enforceReleaseGuard(releaseGuard, { poolContractId, settlementAssetId: assetId || undefined });
     const poolContract = new Contract(poolContractId);
 
     const amountStroops = xlmToStroops(amountXlm);
@@ -656,11 +716,13 @@ export async function recordPaymentOnChain(
     amountXlm,
     txHash,
     attestation,
+    releaseGuard,
     onStatus,
     requestId,
   } = params;
 
   try {
+    enforceReleaseGuard(releaseGuard, { settlementAssetId: attestation.claim.asset });
     const account  = await loadAccount(memberPublicKey);
     const contract = new Contract(CONTRACT_ID);
 
@@ -734,6 +796,7 @@ export interface RecordNetSettlementParams {
   payerPublicKey: string;
   txHash: string;
   debts: NetSettlementDebt[];
+  releaseGuard?: ContractReleaseGuard;
   onStatus?: (step: "simulating" | "signing" | "sending" | "confirming") => void;
 }
 
@@ -750,11 +813,15 @@ export async function recordNetSettlementOnChain(
     payerPublicKey,
     txHash,
     debts,
+    releaseGuard,
     onStatus,
     requestId,
   } = params;
 
   try {
+    enforceReleaseGuard(releaseGuard, {
+      settlementAssetId: debts[0]?.attestation.claim.asset,
+    });
     const account  = await loadAccount(memberPublicKey);
     const contract = new Contract(CONTRACT_ID);
 
@@ -943,4 +1010,70 @@ export async function checkIsPaid(
     console.warn("[StellarStar:contract] checkIsPaid:", message);
     return { paid: false, success: false, error: message };
   }
+}
+
+async function simulateContractView<T>(
+  callerPublicKey: string,
+  method: string,
+): Promise<T> {
+  const account = await accountForReadOnlySimulation(callerPublicKey);
+  const contract = new Contract(CONTRACT_ID);
+  const tx = new TransactionBuilder(account, {
+    fee: await getSuggestedBaseFee({ fallback: Number(SOROBAN_BASE_FEE) }),
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(contract.call(method))
+    .setTimeout(30)
+    .build();
+
+  const simResult = await simulateTransactionResilient(tx);
+  if (rpc.Api.isSimulationError(simResult) || !rpc.Api.isSimulationSuccess(simResult) || !simResult.result?.retval) {
+    throw new Error(`Simulation failed when querying ${method}().`);
+  }
+  return scValToNative(simResult.result.retval) as T;
+}
+
+/**
+ * Verifies the active deployed settlement contract's on-chain ABI/storage version,
+ * pool reference, settlement asset, and optional WASM SHA-256 against release metadata.
+ */
+export async function verifyActiveContractRelease(
+  callerPublicKey: string,
+  expected: DeployedReleaseExpectation,
+  observedWasmSha256?: string,
+): Promise<ReleaseVerificationResult> {
+  if (!contractReady("verifyActiveContractRelease")) {
+    return {
+      safe: false,
+      mismatches: [
+        {
+          code: "CONTRACT_ID_MISMATCH",
+          field: "contractId",
+          expected: expected.contractId ?? "configured",
+          actual: "unconfigured",
+          message: "CONTRACT_ID is not configured.",
+        },
+      ],
+      error: "CONTRACT_ID is not configured.",
+    };
+  }
+
+  const [abiVersion, storageVersion, poolContractId, settlementAssetId] = await Promise.all([
+    simulateContractView<number | bigint>(callerPublicKey, "get_abi_version"),
+    simulateContractView<number | bigint>(callerPublicKey, "get_version"),
+    simulateContractView<string>(callerPublicKey, "get_pool_contract"),
+    simulateContractView<string>(callerPublicKey, "get_settlement_asset"),
+  ]);
+
+  return verifyDeployedContractRelease(
+    {
+      contractId: CONTRACT_ID,
+      poolContractId: String(poolContractId),
+      settlementAssetId: String(settlementAssetId),
+      abiVersion: Number(abiVersion),
+      storageVersion: Number(storageVersion),
+      ...(observedWasmSha256 ? { wasmSha256: observedWasmSha256 } : {}),
+    },
+    expected,
+  );
 }
