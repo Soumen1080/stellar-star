@@ -22,6 +22,11 @@ const publicEnv = {
   settlementOraclePublicKeys: process.env.NEXT_PUBLIC_SETTLEMENT_ORACLE_PUBLIC_KEYS,
   settlementOraclePublicKey: process.env.NEXT_PUBLIC_SETTLEMENT_ORACLE_PUBLIC_KEY,
   settlementOracleThreshold: process.env.NEXT_PUBLIC_SETTLEMENT_ORACLE_THRESHOLD,
+  expectedContractId: process.env.NEXT_PUBLIC_EXPECTED_CONTRACT_ID,
+  expectedPoolContractId: process.env.NEXT_PUBLIC_EXPECTED_POOL_CONTRACT_ID,
+  expectedWasmSha256: process.env.NEXT_PUBLIC_EXPECTED_WASM_SHA256,
+  expectedAbiVersion: process.env.NEXT_PUBLIC_EXPECTED_ABI_VERSION,
+  expectedStorageVersion: process.env.NEXT_PUBLIC_EXPECTED_STORAGE_VERSION,
 } as const;
 
 export type PublicEnv = typeof publicEnv;

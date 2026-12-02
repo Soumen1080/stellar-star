@@ -1,0 +1,71 @@
+name: Dependency Updates & Compatibility Scan
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "contract/Cargo.toml"
+      - "contract/Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility-scan:
+    name: Lockfile, Compatibility & Supply-Chain Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-key
+      SUPABASE_JWT_SECRET: dev-local-jwt-secret-not-for-production-use
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Enforce reproducible npm install (npm ci)
+        run: npm ci
+
+      - name: Compatibility — Type check, Lint & Unit Tests
+        run: |
+          npx tsc --noEmit
+          npm run lint
+          npm test -- --runInBand
+          npm run openapi:check
+          npm run config:validate
+
+      - name: Compatibility — Locked Cargo contract test suite
+        working-directory: contract
+        run: cargo test --locked
+
+      - name: Supply-Chain SBOM, Provenance & Advisory/Secret Gate
+        run: npm run supply-chain:check -- --out-dir release/out --evidence-out release/evidence/supply-chain.json
+
+      - name: Upload Dependency Scan & Provenance Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-compatibility-artifacts-${{ github.run_id }}
+          path: |
+            release/out/sbom.cdx.json
+            release/out/provenance.intoto.json
+            release/evidence/supply-chain.json
+          retention-days: 90
