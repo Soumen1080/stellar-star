@@ -134,7 +134,7 @@ export function checkStaffAuthorization(request: NextRequest | Request): {
       const expected = Buffer.from(configuredStaffSecret);
       const actual = Buffer.from(token);
       if (actual.length === expected.length && timingSafeEqual(actual, expected)) {
-        return { authorized: true, staffIdentifier: "staff-bearer-token", role: "support_agent" };
+        return { authorized: true, staffIdentifier: "staff-secret-key", role: "support_agent" };
       }
     }
 
@@ -156,16 +156,6 @@ export function checkStaffAuthorization(request: NextRequest | Request): {
     }
   }
 
-  // Jest route tests exercise support workflows without a real secrets
-  // manager. This escape hatch is compiled into the test runtime only and
-  // still requires an explicit test staff identifier; it is not active in
-  // development, preview, or production deployments.
-  if (process.env.NODE_ENV === "test") {
-    const testStaffId = headers.get("x-staff-id")?.trim();
-    if (testStaffId) {
-      return { authorized: true, staffIdentifier: testStaffId, role: "test_staff" };
-    }
-  }
 
   return { authorized: false, staffIdentifier: "anonymous", role: "none" };
 }

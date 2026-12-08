@@ -15,7 +15,7 @@ import {
   Layers,
   ArrowRight,
 } from "lucide-react";
-import { useWallet } from "@/hooks/useWallet";
+import { useSession } from "@/lib/supabase/useSession";
 import { useToast } from "@/components/ui/Toast";
 import { OPENAPI_SPEC, ACCOUNTING_SANDBOX_MAPPINGS } from "@/lib/api/openapi";
 import type { ApiScope, ApiTokenRecord, WebhookEndpoint, WebhookDeliveryLog } from "@/lib/api/types";
@@ -29,7 +29,7 @@ import {
 type Tab = "overview" | "tokens" | "webhooks" | "openapi" | "sandbox";
 
 export function DeveloperPortal() {
-  const { publicKey } = useWallet();
+  const { sessionToken, walletAddress } = useSession();
   const { success, error, info } = useToast();
 
   const [activeTab, setActiveTab] = useState<Tab>("overview");
@@ -54,7 +54,7 @@ export function DeveloperPortal() {
   const [webhookDesc, setWebhookDesc] = useState("");
   const [testingWebhookId, setTestingWebhookId] = useState<string | null>(null);
 
-  const activeWallet = publicKey || "GDEMO_DEVELOPER_PUBLIC_KEY_TESTNET123456789";
+  const activeWallet = walletAddress ?? "";
 
   const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard?.writeText(text);
@@ -65,6 +65,7 @@ export function DeveloperPortal() {
 
   const handleMintToken = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!sessionToken) return error("Sign in required", "Sign in with your wallet first.");
     if (!tokenName.trim()) {
       error("Token name required", "Please enter a descriptive name for your application.");
       return;
@@ -76,13 +77,12 @@ export function DeveloperPortal() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-wallet-address": activeWallet,
+          Authorization: `Bearer ${sessionToken}`,
           ...idempotencyHeaders(mintKey.current.current()),
         },
         body: JSON.stringify({
           name: tokenName.trim(),
           scopes: selectedScopes,
-          wallet_address: activeWallet,
         }),
       });
 
@@ -106,6 +106,7 @@ export function DeveloperPortal() {
   const handleRegisterWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!webhookUrl.trim()) return;
+    if (!sessionToken) return error("Sign in required", "Sign in with your wallet first.");
 
     try {
       setLoading(true);
@@ -113,13 +114,14 @@ export function DeveloperPortal() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-wallet-address": activeWallet,
+          Authorization: `Bearer ${sessionToken}`,
           ...idempotencyHeaders(newIdempotencyKey()),
         },
-        body: JSON.stringify({ name: "Webhook Admin", scopes: ["webhooks:manage"], wallet_address: activeWallet }),
+        body: JSON.stringify({ name: "Webhook Admin", scopes: ["webhooks:manage"] }),
       });
       const tokenJson = await tokenRes.json();
       const bearer = tokenJson.data?.token;
+      if (!tokenRes.ok || !bearer) return error("Authorization failed", "Sign in and try again.");
 
       const res = await fetch("/api/v1/webhooks", {
         method: "POST",
@@ -152,19 +154,21 @@ export function DeveloperPortal() {
   };
 
   const handleTestWebhook = async (webhookId: string) => {
+    if (!sessionToken) return error("Sign in required", "Sign in with your wallet first.");
     try {
       setTestingWebhookId(webhookId);
       const tokenRes = await fetch("/api/v1/tokens", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-wallet-address": activeWallet,
+          Authorization: `Bearer ${sessionToken}`,
           ...idempotencyHeaders(newIdempotencyKey()),
         },
-        body: JSON.stringify({ name: "Webhook Tester", scopes: ["webhooks:manage"], wallet_address: activeWallet }),
+        body: JSON.stringify({ name: "Webhook Tester", scopes: ["webhooks:manage"] }),
       });
       const tokenJson = await tokenRes.json();
       const bearer = tokenJson.data?.token;
+      if (!tokenRes.ok || !bearer) return error("Authorization failed", "Sign in and try again.");
 
       const res = await fetch("/api/v1/webhooks/test", {
         method: "POST",

@@ -46,15 +46,12 @@ export async function POST(request: NextRequest) {
   if (!parsedBody.ok) return parsedBody.response;
   body = (parsedBody.value) as typeof body;
 
-  const { proposalId, approverIdentifier } = body;
+  const { proposalId } = body;
   if (!proposalId) {
     return NextResponse.json({ error: "proposalId is required.", code: "MISSING_PROPOSAL_ID" }, { status: 400 });
   }
 
-  const effectiveApprover =
-    (typeof approverIdentifier === "string" && approverIdentifier.trim())
-      ? approverIdentifier.trim()
-      : auth.staffIdentifier;
+  const effectiveApprover = auth.staffIdentifier;
 
   const client = getClient();
   // A retry of an approval that executed replays its result rather than
