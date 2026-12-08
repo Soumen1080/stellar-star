@@ -206,7 +206,7 @@ export function classifyApiError(err: unknown, fallbackMessage?: string): Public
     rawCode === "PGRST205" ||
     /schema cache/i.test(rawMessage) ||
     /relation .* does not exist/i.test(rawMessage) ||
-    /connection refused|failed to connect to database/i.test(rawMessage)
+    /connection refused|econnrefused|failed to connect to database/i.test(rawMessage)
   ) {
     return {
       status: 503,

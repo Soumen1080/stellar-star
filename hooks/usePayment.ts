@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 import { buildPaymentTransaction } from "@/lib/stellar/buildTransaction";
 import { submitSignedTransaction } from "@/lib/stellar/submitTransaction";
 import {
@@ -106,6 +106,22 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
   const [pendingOnChain, setPendingOnChainState] = useState<PendingOnChainRecord | null>(null);
   const [poolBalance, setPoolBalance] = useState<string | null>(null);
   const [depositLoading, setDepositLoading] = useState(false);
+  const balanceRefreshTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const scheduleBalanceRefresh = useCallback((delayMs: number) => {
+    const timer = setTimeout(() => {
+      balanceRefreshTimers.current = balanceRefreshTimers.current.filter((item) => item !== timer);
+      void refreshBalance();
+    }, delayMs);
+    balanceRefreshTimers.current.push(timer);
+  }, [refreshBalance]);
+
+  // Confirmation refreshes are useful while mounted, but must not fire after
+  // a route change or wallet switch where they can update a stale hook.
+  useEffect(() => () => {
+    for (const timer of balanceRefreshTimers.current) clearTimeout(timer);
+    balanceRefreshTimers.current = [];
+  }, []);
 
   // ---------------------------------------------------------------------------
   // Persistence helpers — keep localStorage in sync with React state
@@ -174,8 +190,11 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
       );
 
       if (needsSignature) {
-        // If the intent is not already loaded in pendingOnChain, populate it so the Retry button works
-        if (!pendingOnChain) {
+        // If the intent is not already loaded, populate it so Retry works.
+        // The functional update avoids a stale closure while keeping this
+        // one-time restore tied only to the wallet/expense pair.
+        setPendingOnChainState((previous) => {
+          if (previous) return previous;
            const record: PendingOnChainRecord = {
              memberPublicKey: needsSignature.intent.memberWallet,
              tripId: needsSignature.intent.tripId,
@@ -186,8 +205,8 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
              txHash: needsSignature.intent.txHash!,
              ledger: needsSignature.intent.ledger ?? 0,
            };
-           setPendingOnChainState(record);
-        }
+           return record;
+        });
 
         setPaymentState({
           status: "partial_success",
@@ -799,8 +818,8 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
             "Payment sent — recorded off-chain only",
             "The XLM transfer succeeded, but this settlement has no on-chain proof yet. Use retry to add it.",
           );
-          setTimeout(() => refreshBalance(), 3000);
-          setTimeout(() => refreshBalance(), 8000);
+          scheduleBalanceRefresh(3000);
+          scheduleBalanceRefresh(8000);
           return;
         }
 
@@ -822,8 +841,8 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
             : `TX: ${result.hash.slice(0, 12)}...`,
         );
 
-        setTimeout(() => refreshBalance(), 3000);
-        setTimeout(() => refreshBalance(), 8000);
+        scheduleBalanceRefresh(3000);
+        scheduleBalanceRefresh(8000);
       } catch (err) {
         const message    = err instanceof Error ? err.message : "Payment failed. Please try again.";
         const isRejected = /reject|denied|cancel/i.test(message.toLowerCase());
@@ -854,13 +873,14 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
       expenseId,
       markSharePaid,
       recordShareInstallment,
-      refreshBalance,
       toastSuccess,
       toastError,
       toastInfo,
       loadPoolBalance,
       buildAndPersistPending,
+      scheduleBalanceRefresh,
       network,
+      pendingOnChain?.txHash,
     ],
   );
 

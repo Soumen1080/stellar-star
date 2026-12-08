@@ -3,6 +3,8 @@ import { isServerSupabaseConfigured } from "@/lib/supabase/server";
 import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { toPublicErrorResponse } from "@/lib/api/errors";
 
+const respond = (body: unknown, init?: ResponseInit) => NextResponse.json(body, init);
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

@@ -359,6 +359,56 @@ export function rowToHouseholdChorePreference(
   };
 }
 
+const HOUSEHOLD_CHORE_COLUMNS = "id,trip_id,title,details,cadence,rotation_wallets,rotation_cursor,next_due_on,active,created_by_wallet,created_at,updated_at";
+const HOUSEHOLD_COMPLETION_COLUMNS = "id,chore_id,trip_id,completed_by_wallet,due_on,supply_expense_id,completed_at";
+const HOUSEHOLD_PREFERENCE_COLUMNS = "trip_id,wallet_address,opted_out,updated_at";
+
+/** Loads chores visible to the authenticated trip member. */
+export async function fetchHouseholdChores(tripId: string, client: StellarStarClient = requireAuthenticatedClient()): Promise<HouseholdChore[]> {
+  const { data, error } = await client.from("household_chores").select(HOUSEHOLD_CHORE_COLUMNS).eq("trip_id", tripId).order("next_due_on", { ascending: true });
+  if (error) throw toDatabaseError(error, "load household chores");
+  return (data ?? []).map((row) => rowToHouseholdChore(row as HouseholdChoreRow));
+}
+
+export async function fetchHouseholdChoreCompletions(tripId: string, client: StellarStarClient = requireAuthenticatedClient()): Promise<HouseholdChoreCompletion[]> {
+  const { data, error } = await client.from("household_chore_completions").select(HOUSEHOLD_COMPLETION_COLUMNS).eq("trip_id", tripId).order("completed_at", { ascending: false });
+  if (error) throw toDatabaseError(error, "load household chore completions");
+  return (data ?? []).map((row) => rowToHouseholdChoreCompletion(row as HouseholdChoreCompletionRow));
+}
+
+export async function fetchHouseholdChorePreferences(tripId: string, client: StellarStarClient = requireAuthenticatedClient()): Promise<HouseholdChorePreference[]> {
+  const { data, error } = await client.from("household_chore_preferences").select(HOUSEHOLD_PREFERENCE_COLUMNS).eq("trip_id", tripId);
+  if (error) throw toDatabaseError(error, "load household chore preferences");
+  return (data ?? []).map((row) => rowToHouseholdChorePreference(row as HouseholdChorePreferenceRow));
+}
+
+export async function createHouseholdChoreRow(tripId: string, walletAddress: string, draft: HouseholdChoreDraft, client: StellarStarClient = requireAuthenticatedClient()): Promise<HouseholdChore> {
+  const { data, error } = await client.from("household_chores").insert({
+    trip_id: tripId, title: draft.title.trim(), details: draft.details?.trim() || null,
+    cadence: draft.cadence, rotation_wallets: draft.rotationWallets.map((wallet) => wallet.trim().toUpperCase()),
+    next_due_on: draft.nextDueOn, created_by_wallet: walletAddress.trim().toUpperCase(),
+  }).select(HOUSEHOLD_CHORE_COLUMNS).single();
+  if (error || !data) throw toDatabaseError(error, "create household chore");
+  return rowToHouseholdChore(data as HouseholdChoreRow);
+}
+
+export async function completeHouseholdChoreRow(choreId: string, dueOn: string, supplyExpenseId: string | null, client: StellarStarClient = requireAuthenticatedClient()): Promise<void> {
+  const { error } = await client.rpc("complete_household_chore", { p_chore_id: choreId, p_due_on: dueOn, p_supply_expense_id: supplyExpenseId });
+  if (error) throw toDatabaseError(error, "complete household chore");
+}
+
+export async function archiveHouseholdChoreRow(choreId: string, client: StellarStarClient = requireAuthenticatedClient()): Promise<void> {
+  const { error } = await client.from("household_chores").update({ active: false }).eq("id", choreId);
+  if (error) throw toDatabaseError(error, "archive household chore");
+}
+
+export async function setHouseholdChoreOptOut(tripId: string, walletAddress: string, optedOut: boolean, client: StellarStarClient = requireAuthenticatedClient()): Promise<void> {
+  const { error } = await client.from("household_chore_preferences").upsert({
+    trip_id: tripId, wallet_address: walletAddress.trim().toUpperCase(), opted_out: optedOut, updated_at: new Date().toISOString(),
+  }, { onConflict: "trip_id,wallet_address" });
+  if (error) throw toDatabaseError(error, "update household chore preference");
+}
+
 export function rowToTripTemplate(row: TripTemplateRow): TripTemplate {
   return {
     id: row.id,
@@ -1695,6 +1745,15 @@ export async function addExpenseIdToTrip(
     p_expense_id: expenseId,
   });
   return unwrap(result, "add this expense to the trip");
+}
+
+/** Appends a completed chore reference to the trip through the guarded RPC. */
+export async function appendTripChoreCompletionRow(tripId: string, choreId: string, client: StellarStarClient = requireAuthenticatedClient()): Promise<Trip> {
+  const { data, error } = await client.rpc("append_trip_chore_completion", { p_trip_id: tripId, p_chore_id: choreId });
+  if (error) throw toDatabaseError(error, "record trip chore completion");
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row) throw new DatabaseError("No trip was returned after recording the chore completion.");
+  return rowToTrip(row as TripRow);
 }
 
 /**

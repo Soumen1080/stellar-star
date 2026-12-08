@@ -27,7 +27,6 @@ import {
 import { recordReconciliationRun, __resetReconciliationRunsForTests } from "@/lib/settlement/reconciliationRun";
 import { GET as statusRoute } from "@/app/api/status/route";
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const checker = require("../../scripts/check-help-content.js");
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");

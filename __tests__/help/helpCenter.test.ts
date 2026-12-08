@@ -26,7 +26,6 @@ import {
   parseHelpArticle,
 } from "@/lib/help/articles";
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const checker = require("../../scripts/check-help-content.js");
 
 describe("help articles", () => {

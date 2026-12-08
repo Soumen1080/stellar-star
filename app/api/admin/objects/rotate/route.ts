@@ -6,7 +6,6 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { checkStaffAuthorization } from "@/lib/support/service";
-import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { createServiceRoleClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 import { rotateObjectKey, ObjectEncryptionError } from "@/lib/security/objectEncryption";
 import { appendPrivilegedAudit } from "@/lib/audit/privilegedAudit";
@@ -19,21 +18,17 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   const requestId = getOrCreateRequestId(request.headers.get(REQUEST_ID_HEADER));
 
-  // Authorize caller (staff or authenticated wallet)
+  // These operations can destroy access to private data. A normal wallet
+  // session is never sufficient authorization; require an explicitly
+  // configured staff credential.
   const staffAuth = checkStaffAuthorization(request);
-  let actorWallet = "staff:operator";
   if (!staffAuth.authorized) {
-    const userAuth = await authenticateWalletRequest(request);
-    if (!userAuth.ok) {
-      return NextResponse.json(
-        { error: "Unauthorized: Access restricted to authorized operators or wallet sessions.", code: "AUTH_REQUIRED" },
-        { status: 403, headers: { [REQUEST_ID_HEADER]: requestId } },
-      );
-    }
-    actorWallet = userAuth.wallet;
-  } else {
-    actorWallet = `staff:${staffAuth.staffIdentifier}`;
+    return NextResponse.json(
+      { error: "Unauthorized: staff authorization is required.", code: "STAFF_AUTH_REQUIRED" },
+      { status: 403, headers: { [REQUEST_ID_HEADER]: requestId } },
+    );
   }
+  const actorWallet = `staff:${staffAuth.staffIdentifier}`;
 
   const parsed = await parseJsonBody<{
     bucket?: string;
@@ -59,6 +54,12 @@ export async function POST(request: NextRequest) {
   }
 
   const serviceClient = createServiceRoleClient();
+  if (!serviceClient) {
+    return NextResponse.json(
+      { error: "Database not configured.", code: "SERVICE_UNAVAILABLE" },
+      { status: 503, headers: { [REQUEST_ID_HEADER]: requestId } },
+    );
+  }
 
   try {
     const result = await rotateObjectKey(serviceClient, {
@@ -72,7 +73,7 @@ export async function POST(request: NextRequest) {
     await appendPrivilegedAudit(
       {
         actorWallet,
-        actorRole: staffAuth.authorized ? "support" : "admin",
+        actorRole: "support",
         action: "object.rotate_key",
         decision: "execute",
         targetType: "storage_object",

@@ -16,7 +16,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/types/supabase";
+import type { Database, Json } from "@/types/supabase";
 import type { ReceiptDraft } from "@/types/receiptDraft";
 
 type Client = SupabaseClient<Database>;
@@ -88,15 +88,15 @@ export async function saveOcrResult(
   serviceClient: Client,
   input: OcrResultInput,
 ): Promise<OcrResult> {
-  const { data, error } = await serviceClient
+  const { data, error } = await (serviceClient as any)
     .from("ocr_results")
     .insert({
       job_id: input.jobId,
       receipt_id: input.receiptId,
       raw_text: input.rawText,
       confidence: input.confidence,
-      parsed_fields: input.parsedFields as unknown as Record<string, unknown>,
-      line_items: input.lineItems as unknown as Array<Record<string, unknown>>,
+      parsed_fields: input.parsedFields as unknown as Json,
+      line_items: input.lineItems as unknown as Json,
       engine: input.engine,
       engine_version: input.engineVersion,
       worker_id: input.workerId,

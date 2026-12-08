@@ -45,6 +45,10 @@ const STORAGE_PATH = `receipts/${EXPENSE_ID}/${RECEIPT_ID}.jpg`;
 const KEY_1_MATERIAL = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const KEY_2_MATERIAL = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
+beforeAll(() => {
+  process.env.SUPPORT_STAFF_SECRET = "test-staff-secret";
+});
+
 function mockSupabase() {
   const metadataRows: Record<string, any>[] = [];
   const logRows: Record<string, any>[] = [];
@@ -248,9 +252,9 @@ describe("managed object encryption and key rotation (#453)", () => {
     // Verify access log correlates request ID
     const rotateLog = logRows.find((l) => l.action === "rotate");
     expect(rotateLog).toBeDefined();
-    expect(rotateLog.request_id).toBe(requestId);
-    expect(rotateLog.old_key_id).toBe("k-2026-v1");
-    expect(rotateLog.key_id).toBe("k-2026-v2");
+    expect(rotateLog!.request_id).toBe(requestId);
+    expect(rotateLog!.old_key_id).toBe("k-2026-v1");
+    expect(rotateLog!.key_id).toBe("k-2026-v2");
   });
 
   it("crypto-erasure renders an object permanently unrecoverable", async () => {
@@ -298,8 +302,8 @@ describe("managed object encryption and key rotation (#453)", () => {
     // Access log recorded with request ID
     const eraseLog = logRows.find((l) => l.action === "crypto_erase");
     expect(eraseLog).toBeDefined();
-    expect(eraseLog.request_id).toBe(requestId);
-    expect(eraseLog.status).toBe("erased");
+    expect(eraseLog!.request_id).toBe(requestId);
+    expect(eraseLog!.status).toBe("erased");
 
     // Attempting rotation on erased object throws 410
     await expect(
@@ -324,8 +328,8 @@ describe("managed object encryption and key rotation (#453)", () => {
     });
 
     const key = keyRows.find((k) => k.key_id === "k-2026-v1");
-    expect(key.status).toBe("erased");
-    expect(key.key_material).toBeNull();
+    expect(key!.status).toBe("erased");
+    expect(key!.key_material).toBeNull();
 
     // Decrypting with null key material throws 410 KEY_ERASED
     expect(() =>
@@ -341,7 +345,7 @@ describe("managed object encryption and key rotation (#453)", () => {
 
     const log = logRows.find((l) => l.key_id === "k-2026-v1" && l.action === "crypto_erase");
     expect(log).toBeDefined();
-    expect(log.request_id).toBe(requestId);
+    expect(log!.request_id).toBe(requestId);
   });
 });
 
@@ -363,6 +367,21 @@ describe("object encryption routes and access control (#453)", () => {
 
     const res = await rotateRoute(req);
     expect(res.headers.get("x-request-id")).toBe("req-admin-rot-400");
+  });
+
+  it("rejects a valid non-staff wallet from destructive admin routes", async () => {
+    const req = new NextRequest("http://x/api/admin/objects/crypto-erase", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${signWalletSession(WALLET_ATTACKER)}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ keyId: "k-2026-v1" }),
+    });
+
+    const res = await cryptoEraseRoute(req);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("STAFF_AUTH_REQUIRED");
   });
 
   it("GET /api/receipts/:id/metadata rejects unauthorized caller with 403", async () => {

@@ -13,7 +13,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database, ReceiptUploadIntentRow } from "@/types/supabase";
+import type { Database, Json, ReceiptUploadIntentRow } from "@/types/supabase";
 import type { ReceiptUploadIntent, UploadIntentStatus } from "@/types/receipt";
 import { RECEIPT_BUCKET } from "./policy";
 
@@ -165,7 +165,7 @@ export async function recordQuarantinedIntent(
       size_bytes: sizeBytes,
       checksum_sha256: checksum,
       caption,
-      scan_result: scanResult,
+      scan_result: scanResult as Json,
       updated_at: now.toISOString(),
     })
     .eq("id", intentId)
@@ -216,7 +216,7 @@ export async function recordPromotedIntent(
       size_bytes: sizeBytes,
       checksum_sha256: checksum,
       caption,
-      scan_result: scanResult,
+      scan_result: scanResult as Json,
       updated_at: now.toISOString(),
     })
     .eq("id", intentId)

@@ -44,6 +44,7 @@ import {
 import { releaseInvite } from "@/lib/onboarding/abuseResistance";
 import { requireIdempotencyKey, runIdempotentMutation } from "@/lib/idempotency/route";
 import { optionalWalletSession } from "@/lib/api/routeGuard";
+import { parseJsonBody } from "@/lib/api/bodyLimits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

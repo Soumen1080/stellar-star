@@ -21,7 +21,7 @@ process.env.SUPABASE_JWT_SECRET = "test-secret-key-for-auth-contract-tests-32-ch
 process.env.CRON_SECRET = "test-cron-secret-1234567890";
 process.env.SUPPORT_STAFF_SECRET = "test-support-secret-32-chars-long";
 process.env.SUPPORT_STAFF_WALLETS = "GDQAXCC66ZI3RLPA72TTWGI2MN6K4LH3JEM6NKXKR7LPJ3R7OYIJF5LV";
-process.env.NODE_ENV = "production";
+(process.env as { NODE_ENV?: string }).NODE_ENV = "production";
 
 const WALLET_PRIMARY = "GA2W6L4XWNX2Z2O7MFR32CQ7E3N4A3B4C5D6E7F8G9H0J1K2L3M4N5P6";
 const WALLET_UNRELATED = "GCAX6Y4Z2ABCDEF1234567890ABCDEF1234567890ABCDEF123456789";
@@ -32,7 +32,7 @@ describe("Protected Endpoint Matrix Execution (#456)", () => {
   const malformedToken = "invalid.malformed.jwt.token";
 
   afterAll(() => {
-    process.env.NODE_ENV = "test";
+  (process.env as { NODE_ENV?: string }).NODE_ENV = "test";
   });
 
   describe("Wallet Protected Routes", () => {

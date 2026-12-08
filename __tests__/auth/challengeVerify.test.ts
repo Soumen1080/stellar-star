@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import crypto from "crypto";
+import { NextRequest } from "next/server";
 import { Keypair, TransactionBuilder, Account, Memo, Operation } from "@stellar/stellar-sdk";
 import { NETWORK_PASSPHRASE, TX_BASE_FEE } from "@/lib/utils/constants";
 import {
@@ -43,7 +44,16 @@ jest.mock("@/lib/supabase/server", () => {
     isServerSupabaseConfigured: () => true,
     createServerClientForToken: () => builder,
     createServerAnonClient: () => builder,
-    createServiceRoleClient: () => null,
+    // Auth abuse protection uses the same durable limiter as production.
+    // Return an explicit successful limiter response rather than accidentally
+    // testing a database-outage (503) path in signature tests.
+    createServiceRoleClient: () => ({
+      ...builder,
+      rpc: jest.fn().mockResolvedValue({
+        data: { allowed: true, remaining: 99, reset_ms: 60_000, count: 1 },
+        error: null,
+      }),
+    }),
   };
 });
 
@@ -62,7 +72,11 @@ function mockRequest(url: string) {
 }
 
 function mockBody(body: unknown) {
-  return { json: async () => body } as any;
+  return new NextRequest("http://localhost/api/auth/verify", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 async function getChallenge(address: string) {

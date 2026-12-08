@@ -585,7 +585,7 @@ export const OPENAPI_SPEC = {
 /** Adds a consistent, machine-readable contract declaration to every operation. */
 export function getOpenApiDocument() {
   const document: any = JSON.parse(JSON.stringify(OPENAPI_SPEC));
-  for (const [, pathItem] of Object.entries(document.paths) as [string, any][]) {
+  for (const [route, pathItem] of Object.entries(document.paths) as [string, any][]) {
     for (const method of ["get", "post", "put", "patch", "delete", "options", "head"]) {
       const operation = pathItem[method];
       if (!operation) continue;

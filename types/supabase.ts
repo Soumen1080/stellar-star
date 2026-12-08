@@ -1178,11 +1178,12 @@ export type Database = {
       };
       ocr_jobs: {
         Row: OcrJobRow;
-        Insert: Omit<OcrJobRow, "id" | "created_at" | "status" | "leased_at" | "leased_by" | "lease_expires_at" | "attempts" | "started_at" | "completed_at" | "last_error"> & {
+        Insert: Omit<OcrJobRow, "id" | "created_at" | "status" | "leased_at" | "leased_by" | "lease_expires_at" | "attempts" | "max_attempts" | "started_at" | "completed_at" | "last_error"> & {
           id?: string;
           created_at?: string;
           status?: OcrJobRow["status"];
           attempts?: number;
+          max_attempts?: number;
         };
         Update: Partial<Pick<OcrJobRow, "status" | "leased_at" | "leased_by" | "lease_expires_at" | "attempts" | "started_at" | "completed_at" | "last_error">>;
         Relationships: [];
@@ -1205,7 +1206,7 @@ export type Database = {
       };
       receipt_upload_intents: {
         Row: ReceiptUploadIntentRow;
-        Insert: Omit<ReceiptUploadIntentRow, "id" | "created_at" | "updated_at" | "status" | "receipt_id" | "promoted_path"> & {
+        Insert: Pick<ReceiptUploadIntentRow, "expense_id" | "wallet" | "idempotency_key" | "expires_at"> & Partial<Pick<ReceiptUploadIntentRow, "file_name" | "content_type" | "size_bytes" | "checksum_sha256" | "caption" | "storage_path" | "promoted_path" | "scan_result" | "receipt_id">> & {
           id?: string;
           status?: ReceiptUploadIntentRow["status"];
           receipt_id?: string | null;

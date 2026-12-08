@@ -296,6 +296,8 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
       discardExpenseDraft,
       updateExpense,
       deleteExpense,
+      voidExpense,
+      createCorrection,
       markSharePaid,
       recordShareInstallment,
       getExpense,

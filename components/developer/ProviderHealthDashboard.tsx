@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Server,
   Activity,
@@ -43,7 +43,7 @@ export function ProviderHealthDashboard() {
   const [loading, setLoading] = useState(true);
   const [actingOn, setActingOn] = useState<string | null>(null);
 
-  const fetchProviders = async () => {
+  const fetchProviders = useCallback(async () => {
     try {
       const res = await fetch("/api/developer/providers");
       if (res.ok) {
@@ -55,13 +55,13 @@ export function ProviderHealthDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [error]);
 
   useEffect(() => {
     fetchProviders();
     const interval = setInterval(fetchProviders, 15000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchProviders]);
 
   const handleToggle = async (provider: ProviderData) => {
     setActingOn(provider.id);

@@ -292,7 +292,6 @@ export async function saveObjectEncryptionMetadata(
     now?: Date;
   },
 ): Promise<PrivateObjectMetadataRow> {
-  const now = metadata.now ?? new Date();
   const { data, error } = await serviceClient
     .from("private_object_metadata")
     .upsert(
@@ -309,7 +308,7 @@ export async function saveObjectEncryptionMetadata(
         plaintext_sha256: metadata.plaintextSha256,
         byte_size: metadata.byteSize,
         status: metadata.status ?? "active",
-        updated_at: now.toISOString(),
+        last_rotated_at: null,
       },
       { onConflict: "storage_path" },
     )

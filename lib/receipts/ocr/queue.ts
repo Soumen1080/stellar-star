@@ -104,7 +104,7 @@ export async function enqueueOcrJob(
   }
 
   // ── Enqueue ──────────────────────────────────────────────────────────
-  const { data, error } = await serviceClient
+  const { data, error } = await (serviceClient as any)
     .from("ocr_jobs")
     .insert({
       receipt_id: input.receiptId,
@@ -132,7 +132,7 @@ export async function claimOcrJob(
   workerId: string,
   leaseSeconds = 90,
 ): Promise<OcrJob | null> {
-  const { data, error } = await serviceClient
+  const { data, error } = await (serviceClient as any)
     .rpc("claim_ocr_job", {
       p_worker_id: workerId,
       p_lease_seconds: leaseSeconds,
@@ -153,7 +153,7 @@ export async function completeOcrJob(
   status: "completed" | "failed",
   errorMessage?: string | null,
 ): Promise<void> {
-  const { error } = await serviceClient.rpc("complete_ocr_job", {
+  const { error } = await (serviceClient as any).rpc("complete_ocr_job", {
     p_job_id: jobId,
     p_status: status,
     p_error: errorMessage ?? null,
