@@ -197,6 +197,15 @@ These routes are narrow and documented. Each one is protected some other way.
 | `/api/onboarding/sponsor` | DELETE | read-only | Despite the verb, lists the caller's revocable sponsorships; the revocation itself is POST /api/onboarding/revoke. |
 | `/api/reminders/preferences` | PUT | naturally-idempotent | Sets preference fields to the given values; repeating the same PUT converges. |
 | `/api/reminders/unsubscribe` | POST | naturally-idempotent | One-click e-mail unsubscribe (RFC 8058) authorized by a signed token; mail clients cannot add headers, and opting out twice converges. |
+| `/api/admin/audit/verify` | POST | operator-diagnostic | Operator audit integrity anchor check; records a verification anchor without mutating financial or user business state. |
+| `/api/admin/objects/crypto-erase` | POST | naturally-idempotent | Cryptographic erasure of a private object or key; erasing an already-erased target converges. |
+| `/api/admin/objects/rotate` | POST | operator-diagnostic | Operator key rotation control for encrypted objects; each rotation advances the key version safely. |
+| `/api/csp/report` | POST | telemetry | Browser Content-Security-Policy violation report beacon; duplicates are tolerated and rate-limited by IP. |
+| `/api/expenses/[id]/receipts/intent` | POST | naturally-idempotent | Requires Idempotency-Key and passes it directly to createUploadIntent, which deduplicates upload intents in the database. |
+| `/api/ocr/worker` | POST | scheduled-job | CRON_SECRET / OCR_WORKER_SECRET authenticated worker; OCR jobs are claimed with leases and processed once. |
+| `/api/receipts/[receiptId]/ocr` | POST | naturally-idempotent | Enqueues an OCR job for a receipt; repeated calls converge on the active/existing job for that receipt. |
+| `/api/receipts/[receiptId]/ocr/review` | POST | naturally-idempotent | Marks an OCR result as human-reviewed; subsequent calls see the reviewed flag and return 409. |
+| `/api/webhooks/dispatch` | POST | scheduled-job | CRON_SECRET / WEBHOOK_DISPATCH_SECRET authenticated worker; webhook outbox deliveries are claimed with leases. |
 
 ## Adding a mutating route
 

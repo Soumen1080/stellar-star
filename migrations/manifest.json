@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest guaranteeing deterministic execution ordering and immutable identities",
-  "totalMigrations": 50,
+  "totalMigrations": 53,
   "migrations": [
     {
       "sequence": 1,
@@ -500,8 +500,8 @@
       "version": "0031",
       "filename": "0031_private_object_encryption_and_rotation.sql",
       "name": "0031_private_object_encryption_and_rotation",
-      "checksum": "90d931fda983b5f4",
-      "sha256": "90d931fda983b5f420d78890bfec92f5c5bf089dd21af2dd707346fb6986f675",
+      "checksum": "0c86bbc672c09d68",
+      "sha256": "0c86bbc672c09d6819fe754518f13acc1ed757a45e3c03283db95dfd16239682",
       "description": "Private object managed encryption, access logging, key rotation, and crypto-erasure (#453)"
     },
     {
@@ -530,8 +530,8 @@
       "version": "0021",
       "filename": "0021_immutable_financial_transitions.sql",
       "name": "0021_immutable_financial_transitions",
-      "checksum": "aeded949d191d6d1",
-      "sha256": "aeded949d191d6d1738d64ea0c3f9ef0ac3aa658ef574685de7f397e49a99573",
+      "checksum": "1233b082d91b8ba6",
+      "sha256": "1233b082d91b8ba6930848b3fd2bd0cade467b863e0aa327b61c637950b8ddff",
       "description": "Immutable financial transitions, balance checks, and transition log (#479)"
     }
   ]

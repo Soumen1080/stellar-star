@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyWalletSession } from "@/lib/supabase/serverAuth";
+import { authenticateWalletRequest } from "@/lib/api/routeGuard";
+import { requireIdempotencyKey, runIdempotentMutation } from "@/lib/idempotency/route";
 import { createServiceRoleClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 import { executeAccountDeletionStateMachine } from "@/lib/privacy/accountDeletionStateMachine";
 
@@ -25,12 +26,23 @@ export async function POST(request: NextRequest) {
   try {
     const client = createServiceRoleClient();
     if (!client) return NextResponse.json({ error: "Account deletion service is not configured." }, { status: 503 });
-    const result = await executeAccountDeletionStateMachine(session.wallet_address, client);
-    return NextResponse.json(result, { status: result.state === "held" ? 202 : 200, headers: { "Cache-Control": "no-store" } });
-  } catch (err: any) {
+    return await runIdempotentMutation({
+      request,
+      key: idempotency.key,
+      replayFields: ["state", "deletedAt", "heldUntil", "message", "walletAddress"],
+      principal: session.wallet_address,
+      payload: {},
+      persist: false,
+      execute: async () => {
+        const result = await executeAccountDeletionStateMachine(session.wallet_address, client);
+        return NextResponse.json(result, { status: result.state === "held" ? 202 : 200, headers: { "Cache-Control": "no-store" } });
+      },
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to execute account deletion.";
     console.error("[account/delete] Failed to delete account:", err);
     return NextResponse.json(
-      { error: err.message || "Failed to execute account deletion." },
+      { error: message },
       { status: 500 }
     );
   }

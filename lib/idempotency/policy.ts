@@ -206,6 +206,51 @@ export const IDEMPOTENCY_EXEMPT_ROUTES: Record<string, ExemptRoute> = {
     kind: "naturally-idempotent",
     reason: "One-click e-mail unsubscribe (RFC 8058) authorized by a signed token; mail clients cannot add headers, and opting out twice converges.",
   },
+  "/api/admin/audit/verify": {
+    methods: ["POST"],
+    kind: "operator-diagnostic",
+    reason: "Operator audit integrity anchor check; records a verification anchor without mutating financial or user business state.",
+  },
+  "/api/admin/objects/crypto-erase": {
+    methods: ["POST"],
+    kind: "naturally-idempotent",
+    reason: "Cryptographic erasure of a private object or key; erasing an already-erased target converges.",
+  },
+  "/api/admin/objects/rotate": {
+    methods: ["POST"],
+    kind: "operator-diagnostic",
+    reason: "Operator key rotation control for encrypted objects; each rotation advances the key version safely.",
+  },
+  "/api/csp/report": {
+    methods: ["POST"],
+    kind: "telemetry",
+    reason: "Browser Content-Security-Policy violation report beacon; duplicates are tolerated and rate-limited by IP.",
+  },
+  "/api/expenses/[id]/receipts/intent": {
+    methods: ["POST"],
+    kind: "naturally-idempotent",
+    reason: "Requires Idempotency-Key and passes it directly to createUploadIntent, which deduplicates upload intents in the database.",
+  },
+  "/api/ocr/worker": {
+    methods: ["POST"],
+    kind: "scheduled-job",
+    reason: "CRON_SECRET / OCR_WORKER_SECRET authenticated worker; OCR jobs are claimed with leases and processed once.",
+  },
+  "/api/receipts/[receiptId]/ocr": {
+    methods: ["POST"],
+    kind: "naturally-idempotent",
+    reason: "Enqueues an OCR job for a receipt; repeated calls converge on the active/existing job for that receipt.",
+  },
+  "/api/receipts/[receiptId]/ocr/review": {
+    methods: ["POST"],
+    kind: "naturally-idempotent",
+    reason: "Marks an OCR result as human-reviewed; subsequent calls see the reviewed flag and return 409.",
+  },
+  "/api/webhooks/dispatch": {
+    methods: ["POST"],
+    kind: "scheduled-job",
+    reason: "CRON_SECRET / WEBHOOK_DISPATCH_SECRET authenticated worker; webhook outbox deliveries are claimed with leases.",
+  },
 };
 
 export function requiresIdempotencyKey(route: string, method: string): boolean {

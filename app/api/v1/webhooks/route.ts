@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authenticateApiRequest, recordAuditLog } from "@/lib/api/middleware";
+import { apiIdempotencyClient, authenticateApiRequest, recordAuditLog } from "@/lib/api/middleware";
 import { parseJsonBody } from "@/lib/api/bodyLimits";
 import { toPublicErrorResponse } from "@/lib/api/errors";
 import { createDurableWebhookEndpoint, listDurableWebhookEndpoints } from "@/lib/api/webhooks";
+import { runIdempotentMutation } from "@/lib/idempotency/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,11 +61,24 @@ export async function POST(request: NextRequest) {
   const { url, events, description } = body;
 
   try {
-    const endpoint = await createDurableWebhookEndpoint({
-      walletAddress: tokenPayload.walletAddress,
-      url: String(url || ""),
-      events: Array.isArray(events) ? events : ["trip.created", "expense.created", "settlement.completed"],
-      description: description ? String(description) : undefined,
+    const response = await runIdempotentMutation({
+      request,
+      client: apiIdempotencyClient(),
+      key: idempotencyKey,
+      replayFields: ["data.id", "data.url", "data.events", "data.description", "data.secret", "data.active", "data.createdAt"],
+      principal: tokenPayload.walletAddress,
+      payload: { url, events, description },
+      persist: false,
+      format: "v1",
+      execute: async () => {
+        const endpoint = await createDurableWebhookEndpoint({
+          walletAddress: tokenPayload.walletAddress,
+          url: String(url || ""),
+          events: Array.isArray(events) ? events : ["trip.created", "expense.created", "settlement.completed"],
+          description: description ? String(description) : undefined,
+        });
+        return NextResponse.json({ data: endpoint }, { status: 201, headers: { "Cache-Control": "no-store" } });
+      },
     });
 
     recordAuditLog({
@@ -73,14 +87,14 @@ export async function POST(request: NextRequest) {
       walletAddress: tokenPayload.walletAddress,
       method: "POST",
       path: "/api/v1/webhooks",
-      statusCode: 201,
+      statusCode: response.status,
       latencyMs: Date.now() - startTime,
       ip,
       userAgent,
       idempotencyKey,
     });
 
-    return NextResponse.json({ data: endpoint }, { status: 201, headers: { "Cache-Control": "no-store" } });
+    return response;
   } catch (err: unknown) {
     return toPublicErrorResponse(err, {
       format: "v1",

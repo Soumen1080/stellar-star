@@ -68,6 +68,7 @@ describe("Immutable Migration Identity and Manifest", () => {
     expect(typeof manifest.description).toBe("string");
     expect(manifest.description.length).toBeGreaterThan(0);
     expect(Array.isArray(manifest.migrations)).toBe(true);
+    expect(manifest.totalMigrations).toBe(manifest.migrations.length);
     expect(manifest.migrations.length).toBe(sqlFilesOnDisk.length);
   });
 

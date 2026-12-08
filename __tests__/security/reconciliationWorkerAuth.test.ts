@@ -218,7 +218,16 @@ describe("GET /api/settlement/reconciliation-worker/cron", () => {
     const res = await cronRoute(req(CRON, { method: "GET", headers: { Authorization: `Bearer ${CRON_SECRET}` } }));
     expect(res.status).toBe(200);
     expect((await res.json()).run).toEqual(expect.objectContaining({ trigger: "schedule", actorKind: "cron" }));
-    expect(worker).toHaveBeenCalledWith({ batchSize: RECONCILIATION_DEFAULT_BATCH_SIZE, walletAddress: undefined }, expect.anything());
+    expect(worker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        batchSize: RECONCILIATION_DEFAULT_BATCH_SIZE,
+        walletAddress: undefined,
+        workerId: expect.any(String),
+        deadline: expect.any(Number),
+        clock: expect.any(Function),
+      }),
+      expect.anything(),
+    );
   });
 
   it.each([

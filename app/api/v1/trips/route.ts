@@ -117,6 +117,7 @@ export async function POST(request: NextRequest) {
     request,
     client: apiIdempotencyClient(),
     key: idempotencyKey,
+    replayFields: replayFieldsUnder("data", TRIP_REPLAY_FIELDS),
     principal: tokenPayload.walletAddress,
     payload: body,
     format: "v1",

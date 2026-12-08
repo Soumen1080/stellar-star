@@ -14,6 +14,8 @@
 
 import { Asset, StrKey, xdr } from "@stellar/stellar-sdk";
 import { publicEnv } from "@/lib/config/publicEnv";
+import { chainMetadataCache } from "@/lib/stellar/cache/metadataCache";
+import { HORIZON_URL, NETWORK_PASSPHRASE } from "@/lib/utils/constants";
 
 export type AssetType = "native" | "credit_alphanum4" | "credit_alphanum12";
 
@@ -545,7 +547,7 @@ export async function fetchAssetIssuerFlags(
       ttlMs: 1_800_000,
       staleTtlMs: 900_000,
       negativeTtlMs: 10_000,
-      isNegative: (val) => val === null,
+      isNegative: (val: AssetFlags | null) => val === null,
     },
   );
 }

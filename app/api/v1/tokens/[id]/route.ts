@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revokeToken } from "@/lib/api/tokens";
 import { decodeClaims } from "@/lib/supabase/session";
 import { enforceTokenManagementLimit } from "@/lib/api/tokenRoute";
+import { requireIdempotencyKey, runIdempotentMutation } from "@/lib/idempotency/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,6 +37,9 @@ export async function DELETE(
 
   const limited = await enforceTokenManagementLimit(request, wallet);
   if (limited) return limited;
+
+  const idempotency = requireIdempotencyKey(request, { format: "v1" });
+  if (!idempotency.ok) return idempotency.response;
 
   const { id } = await params;
   return runIdempotentMutation({

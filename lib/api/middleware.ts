@@ -2,7 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { type ApiScope, type AuditLogEntry, type ScopedTokenPayload } from "./types";
 import { verifyScopedToken } from "./tokens";
 import { checkRateLimit, getClientIp, rateLimiterUnavailableResponse } from "@/lib/auth/rateLimiter";
-import { createServiceRoleClient } from "@/lib/supabase/server";
+import {
+  createServiceRoleClient,
+  isServerSupabaseConfigured,
+  type ServerClient,
+} from "@/lib/supabase/server";
+import { requireIdempotencyKey } from "@/lib/idempotency/route";
+import {
+  createDatabaseRequestContext,
+  type DatabaseRequestContext,
+} from "@/lib/supabase/queryBudget";
 
 export interface AuthenticatedContext {
   tokenPayload: ScopedTokenPayload;

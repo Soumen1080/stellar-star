@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authenticateApiRequest, recordAuditLog } from "@/lib/api/middleware";
+import { apiIdempotencyClient, authenticateApiRequest, recordAuditLog } from "@/lib/api/middleware";
 import { toPublicErrorResponse } from "@/lib/api/errors";
 import { deleteDurableWebhookEndpoint } from "@/lib/api/webhooks";
+import { runIdempotentMutation } from "@/lib/idempotency/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,8 +26,34 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    const deleted = await deleteDurableWebhookEndpoint(id, tokenPayload.walletAddress);
-    const statusCode = deleted ? 200 : 404;
+    const response = await runIdempotentMutation({
+      request,
+      client: apiIdempotencyClient(),
+      key: idempotencyKey,
+      replayFields: ["success", "message"],
+      principal: tokenPayload.walletAddress,
+      payload: { webhookId: id },
+      format: "v1",
+      execute: async () => {
+        const deleted = await deleteDurableWebhookEndpoint(id, tokenPayload.walletAddress);
+        const statusCode = deleted ? 200 : 404;
+
+        if (!deleted) {
+          return NextResponse.json(
+            {
+              error: {
+                code: "NOT_FOUND",
+                message: "Webhook endpoint not found or not owned by caller.",
+                status: statusCode,
+              },
+            },
+            { status: statusCode },
+          );
+        }
+
+        return NextResponse.json({ success: true, message: "Webhook successfully deleted." });
+      },
+    });
 
     recordAuditLog({
       timestamp: new Date().toISOString(),
@@ -34,27 +61,14 @@ export async function DELETE(
       walletAddress: tokenPayload.walletAddress,
       method: "DELETE",
       path: `/api/v1/webhooks/${id}`,
-      statusCode,
+      statusCode: response.status,
       latencyMs: Date.now() - startTime,
       ip,
       userAgent,
       idempotencyKey,
     });
 
-    if (!deleted) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "NOT_FOUND",
-            message: "Webhook endpoint not found or not owned by caller.",
-            status: statusCode,
-          },
-        },
-        { status: statusCode },
-      );
-    }
-
-    return NextResponse.json({ success: true, message: "Webhook successfully deleted." });
+    return response;
   } catch (err: unknown) {
     return toPublicErrorResponse(err, {
       format: "v1",

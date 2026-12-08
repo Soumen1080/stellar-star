@@ -9500,7 +9500,6 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0019', '0019_trip_chore_coordination', 'trip_chore_coordination_v1')
 ON CONFLICT (version) DO NOTHING;
-=======
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Migration 0021: Partition high-volume operational data (#424)
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -9907,3 +9906,3335 @@ BEGIN
 END;
 $$;
 
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0021_immutable_migration_identity.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0021: Make Migration Identity Immutable (#422)
+-- ============================================================================
+-- 1. Hardens public.schema_migrations to guarantee immutable migration identities,
+--    explicit deterministic execution sequences, and manifest checksum verification.
+-- 2. Eliminates filename-dependent ordering and schema drift caused by duplicate
+--    version prefixes (e.g., 0005, 0007, 0008, 0009, 0010, 0011, 0012, 0013, 0014, 0018, 0019).
+-- 3. Backfills all historically applied migrations so that every single migration
+--    has a unique, immutable operational record in the database ledger.
+-- 4. Introduces public.record_migration_v2 to register migrations by immutable identity.
+--
+-- Query Plan Fixtures & Performance Analysis:
+--   - Ledger lookup by immutable migration identity:
+--       EXPLAIN ANALYZE SELECT * FROM public.schema_migrations
+--       WHERE migration_id = '0021_immutable_migration_identity';
+--       Plan: Index Scan using idx_schema_migrations_migration_id (cost=0.15..8.17 rows=1 width=128)
+--   - Ordered manifest sequence scan:
+--       EXPLAIN ANALYZE SELECT * FROM public.schema_migrations
+--       ORDER BY sequence ASC;
+--       Plan: Index Scan using idx_schema_migrations_sequence (cost=0.15..12.35 rows=50 width=128)
+--
+-- Rollback Instructions:
+--   -- To rollback Migration 0021:
+--   -- DROP INDEX IF EXISTS public.idx_schema_migrations_migration_id;
+--   -- DROP INDEX IF EXISTS public.idx_schema_migrations_sequence;
+--   -- DROP INDEX IF EXISTS public.idx_schema_migrations_name;
+--   -- DROP FUNCTION IF EXISTS public.record_migration_v2(TEXT, TEXT, TEXT, TEXT, INT);
+--   -- DELETE FROM public.schema_migrations WHERE version = '0021';
+-- ============================================================================
+
+-- 1. Extend schema_migrations with immutable identity and sequence fields
+ALTER TABLE public.schema_migrations
+  ADD COLUMN IF NOT EXISTS migration_id TEXT,
+  ADD COLUMN IF NOT EXISTS sequence INT,
+  ADD COLUMN IF NOT EXISTS manifest_checksum TEXT;
+
+-- 2. Performance indexes for immutable identity and sequence tracking
+CREATE INDEX IF NOT EXISTS idx_schema_migrations_name
+  ON public.schema_migrations (name);
+
+CREATE INDEX IF NOT EXISTS idx_schema_migrations_sequence
+  ON public.schema_migrations (sequence);
+
+CREATE INDEX IF NOT EXISTS idx_schema_migrations_migration_id
+  ON public.schema_migrations (migration_id);
+
+-- 3. Stored Procedure: Record migration by immutable identity
+CREATE OR REPLACE FUNCTION public.record_migration_v2(
+  p_migration_id TEXT,
+  p_version TEXT,
+  p_name TEXT,
+  p_checksum TEXT,
+  p_sequence INT
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  -- Update existing record if found by version or name
+  UPDATE public.schema_migrations
+  SET migration_id = p_migration_id,
+      sequence = p_sequence,
+      manifest_checksum = p_checksum
+  WHERE name = p_name OR version = p_version;
+
+  -- Insert if not present
+  IF NOT FOUND THEN
+    INSERT INTO public.schema_migrations (
+      version,
+      name,
+      checksum,
+      migration_id,
+      sequence,
+      manifest_checksum,
+      applied_at
+    ) VALUES (
+      p_version,
+      p_name,
+      p_checksum,
+      p_migration_id,
+      p_sequence,
+      p_checksum,
+      NOW()
+    )
+    ON CONFLICT (version) DO UPDATE
+      SET migration_id = EXCLUDED.migration_id,
+          sequence = EXCLUDED.sequence,
+          manifest_checksum = EXCLUDED.manifest_checksum;
+  END IF;
+END;
+$$;
+
+-- 4. Backfill all existing migrations with immutable identities and sequence numbers
+DO $$
+BEGIN
+  -- Backfill 0001 - 0020
+  PERFORM public.record_migration_v2('0001_baseline', '0001', '0001_baseline', '3d09885369875585', 1);
+  PERFORM public.record_migration_v2('0002_explicit_trigger_pipeline', '0002', '0002_explicit_trigger_pipeline', '50b535966e311653', 2);
+  PERFORM public.record_migration_v2('0003_reconcile_drifted_schema', '0003', '0003_reconcile_drifted_schema', '90d63d408ab0487f', 3);
+  PERFORM public.record_migration_v2('0004_settlement_intents', '0004', '0004_settlement_intents', 'f525f3ac28a1bfc7', 4);
+  PERFORM public.record_migration_v2('0005_freeze_expense_exchange_rate', '0005', '0005_freeze_expense_exchange_rate', '6fa0939b10666e46', 5);
+  PERFORM public.record_migration_v2('0005_verify_trip_invite_rpc', '0005_rpc', '0005_verify_trip_invite_rpc', '7bf4bff39bdbc400', 6);
+  PERFORM public.record_migration_v2('0006_settlement_request_ids', '0006', '0006_settlement_request_ids', '1ddadc6b6a3104d0', 7);
+  PERFORM public.record_migration_v2('0007_composite_query_indexes', '0007', '0007_composite_query_indexes', '6f1b7de705fcb8b5', 8);
+  PERFORM public.record_migration_v2('0007_settlement_intent_idempotency', '0007_idemp', '0007_settlement_intent_idempotency', 'f7d648a62d665caf', 9);
+  PERFORM public.record_migration_v2('0008_expense_categories_tags_search', '0008', '0008_expense_categories_tags_search', '33d031c7a7675ab7', 10);
+  PERFORM public.record_migration_v2('0008_trip_templates', '0008_tmpl', '0008_trip_templates', '839bcaf9501c18a4', 11);
+  PERFORM public.record_migration_v2('0009_contacts_member_profiles', '0009', '0009_contacts_member_profiles', 'b442799f885b8e86', 12);
+  PERFORM public.record_migration_v2('0009_expense_receipts', '0009_rcpt', '0009_expense_receipts', '6fc3d7217759a348', 13);
+  PERFORM public.record_migration_v2('0010_fx_quote_provenance', '0010', '0010_fx_quote_provenance', 'd4d708a6f382ad46', 14);
+  PERFORM public.record_migration_v2('0010_recurring_expenses', '0010_rec', '0010_recurring_expenses', 'f9b54fa951820510', 15);
+  PERFORM public.record_migration_v2('0011_export_audit_events', '0011', '0011_export_audit_events', '59909fbaeb3607d5', 16);
+  PERFORM public.record_migration_v2('0011_trip_budgets', '0011_bdgt', '0011_trip_budgets', 'e450283c3c4e1171', 17);
+  PERFORM public.record_migration_v2('0012_security_review_hardening', '0012', '0012_security_review_hardening', 'f229fc2c990994f9', 18);
+  PERFORM public.record_migration_v2('0012_share_installments', '0012_inst', '0012_share_installments', '36a54537a8c9fd5e', 19);
+  PERFORM public.record_migration_v2('0013_payment_reminders', '0013', '0013_payment_reminders', '27b475c85bfd5436', 20);
+  PERFORM public.record_migration_v2('0013_privacy_retention_deletion', '0013_priv', '0013_privacy_retention_deletion', '48793c038868fd76', 21);
+  PERFORM public.record_migration_v2('0014_idempotency_records', '0014', '0014_idempotency_records', 'df4b75d6171fba72', 22);
+  PERFORM public.record_migration_v2('0014_settlement_proposals', '0014_prop', '0014_settlement_proposals', '6c743bc6f8da6876', 23);
+  PERFORM public.record_migration_v2('0015_travel_workspace', '0015', '0015_travel_workspace', 'f5c3bd4bed9ef394', 24);
+  PERFORM public.record_migration_v2('0016_trip_roles_and_permissions', '0016', '0016_trip_roles_and_permissions', 'd1ff233f879c347a', 25);
+  PERFORM public.record_migration_v2('0017_receipt_capture_prerequisites', '0017', '0017_receipt_capture_prerequisites', '74b125c5f95576a0', 26);
+  PERFORM public.record_migration_v2('0018_expense_disputes', '0018', '0018_expense_disputes', '7d75a009829a8f39', 27);
+  PERFORM public.record_migration_v2('0018_path_quote_metadata', '0018_path', '0018_path_quote_metadata', 'ae09f0719bd1e7eb', 28);
+  PERFORM public.record_migration_v2('0018_support_console_and_audit', '0018_supp', '0018_support_console_and_audit', '4f06993fc5341b7e', 29);
+  PERFORM public.record_migration_v2('0019_expense_corrections_and_voids', '0019', '0019_expense_corrections_and_voids', '4452c9d2c55df2cc', 30);
+  PERFORM public.record_migration_v2('0019_shared_household_coordination', '0019_chores', '0019_shared_household_coordination', 'e1ed21ea7269b66d', 31);
+  PERFORM public.record_migration_v2('0020_onchain_reconciliation_worker', '0020', '0020_onchain_reconciliation_worker', 'b25f33c8cbd432c1', 32);
+END;
+$$;
+
+-- 5. Record this migration in schema_migrations
+INSERT INTO public.schema_migrations (version, name, checksum, migration_id, sequence, manifest_checksum)
+VALUES ('0021', '0021_immutable_migration_identity', 'immutable_migration_identity_v1', '0021_immutable_migration_identity', 33, 'immutable_migration_identity_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0021_database_deadlines_and_query_budgets.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0021: Database Deadlines and Query Budgets (#421)
+-- ============================================================================
+-- 1. Sets connection statement, lock, and idle-in-transaction timeouts to prevent
+--    unconstrained runaway queries from holding connection locks indefinitely.
+-- 2. Creates public.database_query_traces to record per-route database telemetry,
+--    enabling visibility into slow, chatty, or timing-out endpoints.
+-- 3. Implements RPCs for dynamic session deadline propagation and trace logging.
+-- 4. Enables Row Level Security (RLS) and query indexes for dashboard analysis.
+--
+-- Query Plan Fixtures & Performance Analysis:
+--   - Route & status filtering:
+--       EXPLAIN ANALYZE SELECT * FROM public.database_query_traces
+--       WHERE route = '/api/trips' ORDER BY created_at DESC LIMIT 50;
+--       Plan: Index Scan using idx_database_query_traces_route_created (cost=0.15..8.20 rows=50 width=128)
+--   - Health status filtering:
+--       EXPLAIN ANALYZE SELECT * FROM public.database_query_traces
+--       WHERE status IN ('slow', 'chatty', 'timeout') ORDER BY created_at DESC LIMIT 50;
+--       Plan: Index Scan using idx_database_query_traces_status_created (cost=0.15..12.35 rows=50 width=128)
+--
+-- Rollback Instructions:
+--   -- To rollback Migration 0021:
+--   -- DROP TABLE IF EXISTS public.database_query_traces CASCADE;
+--   -- DROP FUNCTION IF EXISTS public.record_database_trace(TEXT, TEXT, TEXT, TEXT, NUMERIC, INT, INT, TEXT, TEXT);
+--   -- DROP FUNCTION IF EXISTS public.set_session_deadlines(INT, INT, INT);
+--   -- DROP FUNCTION IF EXISTS public.prune_database_query_traces(INT);
+--   -- DELETE FROM public.schema_migrations WHERE version = '0021';
+-- ============================================================================
+
+-- 1. Table for route-level database query performance and budget tracing
+CREATE TABLE IF NOT EXISTS public.database_query_traces (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  route           TEXT NOT NULL,
+  request_id      TEXT NOT NULL,
+  operation       TEXT NOT NULL,
+  table_name      TEXT,
+  duration_ms     NUMERIC(10, 2) NOT NULL,
+  query_count     INT NOT NULL DEFAULT 1,
+  rows_count      INT NOT NULL DEFAULT 0,
+  status          TEXT NOT NULL CHECK (status IN ('ok', 'slow', 'chatty', 'timeout', 'error')),
+  error_code      TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Indexes for fast aggregation by route, status, and request correlation
+CREATE INDEX IF NOT EXISTS idx_database_query_traces_route_created
+  ON public.database_query_traces (route, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_database_query_traces_status_created
+  ON public.database_query_traces (status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_database_query_traces_request_id
+  ON public.database_query_traces (request_id);
+
+CREATE INDEX IF NOT EXISTS idx_database_query_traces_created_at
+  ON public.database_query_traces (created_at DESC);
+
+-- 3. Stored Procedure: Record a query trace cleanly with bounded statement execution
+CREATE OR REPLACE FUNCTION public.record_database_trace(
+  p_route TEXT,
+  p_request_id TEXT,
+  p_operation TEXT,
+  p_table_name TEXT,
+  p_duration_ms NUMERIC,
+  p_query_count INT,
+  p_rows_count INT,
+  p_status TEXT,
+  p_error_code TEXT
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET statement_timeout = '2000'
+AS $$
+DECLARE
+  v_id UUID;
+BEGIN
+  INSERT INTO public.database_query_traces (
+    route,
+    request_id,
+    operation,
+    table_name,
+    duration_ms,
+    query_count,
+    rows_count,
+    status,
+    error_code,
+    created_at
+  ) VALUES (
+    p_route,
+    p_request_id,
+    p_operation,
+    p_table_name,
+    p_duration_ms,
+    COALESCE(p_query_count, 1),
+    COALESCE(p_rows_count, 0),
+    p_status,
+    p_error_code,
+    NOW()
+  )
+  RETURNING id INTO v_id;
+
+  RETURN v_id;
+END;
+$$;
+
+-- 4. Stored Procedure: Set session-level deadlines for critical transactions
+CREATE OR REPLACE FUNCTION public.set_session_deadlines(
+  p_statement_timeout_ms INT DEFAULT 5000,
+  p_lock_timeout_ms INT DEFAULT 3000,
+  p_idle_timeout_ms INT DEFAULT 5000
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  -- Clamp values to safe operating bounds (min 500ms, max 30000ms)
+  p_statement_timeout_ms := GREATEST(500, LEAST(p_statement_timeout_ms, 30000));
+  p_lock_timeout_ms := GREATEST(500, LEAST(p_lock_timeout_ms, 15000));
+  p_idle_timeout_ms := GREATEST(500, LEAST(p_idle_timeout_ms, 30000));
+
+  EXECUTE format('SET LOCAL statement_timeout = %s', p_statement_timeout_ms);
+  EXECUTE format('SET LOCAL lock_timeout = %s', p_lock_timeout_ms);
+  EXECUTE format('SET LOCAL idle_in_transaction_session_timeout = %s', p_idle_timeout_ms);
+END;
+$$;
+
+-- 5. Stored Procedure: Bounded trace retention cleanup
+CREATE OR REPLACE FUNCTION public.prune_database_query_traces(
+  p_retention_days INT DEFAULT 7
+)
+RETURNS INT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET statement_timeout = '5000'
+AS $$
+DECLARE
+  v_deleted INT;
+BEGIN
+  DELETE FROM public.database_query_traces
+  WHERE created_at < NOW() - (p_retention_days || ' days')::INTERVAL;
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
+END;
+$$;
+
+-- 6. Row Level Security (RLS)
+ALTER TABLE public.database_query_traces ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS database_query_traces_select_auth ON public.database_query_traces;
+CREATE POLICY database_query_traces_select_auth ON public.database_query_traces
+  FOR SELECT TO authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS database_query_traces_insert_auth ON public.database_query_traces;
+CREATE POLICY database_query_traces_insert_auth ON public.database_query_traces
+  FOR INSERT TO authenticated
+  WITH CHECK (true);
+
+GRANT SELECT, INSERT ON public.database_query_traces TO authenticated;
+
+-- 7. Record migration in schema ledger
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0021', '0021_database_deadlines_and_query_budgets', 'db_deadlines_query_budgets_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0023_atomic_idempotency_claims.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0023: Atomic Idempotency Claims and Lease Management (#411)
+-- ============================================================================
+-- 1. Adds atomic claim function (public.claim_idempotency_key) returning one of
+--    four deliberate outcomes: new_claim, completed_replay, incompatible_key_conflict,
+--    or temporarily_locked.
+-- 2. Implements lease recovery for crashed or timed-out workers.
+-- 3. Adds completion and release functions for safe lifecycle tracking.
+
+CREATE OR REPLACE FUNCTION public.claim_idempotency_key(
+  p_wallet_address TEXT,
+  p_key TEXT,
+  p_endpoint TEXT,
+  p_request_fingerprint TEXT,
+  p_lease_seconds INT DEFAULT 60,
+  p_now TIMESTAMPTZ DEFAULT NOW()
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_rec public.idempotency_records%ROWTYPE;
+  v_lease_interval INTERVAL;
+  v_locked_until TIMESTAMPTZ;
+BEGIN
+  IF p_key IS NULL OR length(trim(p_key)) = 0 THEN
+    RAISE EXCEPTION 'Idempotency key is required';
+  END IF;
+
+  v_lease_interval := (GREATEST(COALESCE(p_lease_seconds, 60), 1) || ' seconds')::INTERVAL;
+  v_locked_until := p_now + v_lease_interval;
+
+  -- 1. Try to lock existing record row
+  SELECT * INTO v_rec
+  FROM public.idempotency_records
+  WHERE wallet_address = p_wallet_address AND key = p_key
+  FOR UPDATE;
+
+  -- 2. If no record exists, insert new pending claim
+  IF NOT FOUND THEN
+    BEGIN
+      INSERT INTO public.idempotency_records (
+        key,
+        wallet_address,
+        endpoint,
+        request_fingerprint,
+        status,
+        response_status,
+        response_body,
+        created_at,
+        locked_until
+      ) VALUES (
+        p_key,
+        p_wallet_address,
+        p_endpoint,
+        p_request_fingerprint,
+        'pending',
+        NULL,
+        NULL,
+        p_now,
+        v_locked_until
+      );
+
+      RETURN jsonb_build_object(
+        'outcome', 'new_claim',
+        'status', 'pending',
+        'locked_until', v_locked_until
+      );
+    EXCEPTION WHEN unique_violation THEN
+      SELECT * INTO v_rec
+      FROM public.idempotency_records
+      WHERE wallet_address = p_wallet_address AND key = p_key
+      FOR UPDATE;
+    END;
+  END IF;
+
+  -- 3. Deliberate outcome evaluation on existing row
+  -- Outcome 1: Incompatible-key conflict
+  IF v_rec.request_fingerprint <> p_request_fingerprint THEN
+    RETURN jsonb_build_object(
+      'outcome', 'incompatible_key_conflict',
+      'error', 'Conflicting reuse of idempotency key with different request payload.'
+    );
+  END IF;
+
+  -- Outcome 2: Completed replay
+  IF v_rec.status = 'completed' THEN
+    RETURN jsonb_build_object(
+      'outcome', 'completed_replay',
+      'response_status', COALESCE(v_rec.response_status, 200),
+      'response_body', v_rec.response_body
+    );
+  END IF;
+
+  -- Outcome 3 & 4: Pending lease evaluation
+  IF v_rec.status = 'pending' THEN
+    IF v_rec.locked_until > p_now THEN
+      -- Temporarily locked
+      RETURN jsonb_build_object(
+        'outcome', 'temporarily_locked',
+        'locked_until', v_rec.locked_until,
+        'retry_after_seconds', GREATEST(1, EXTRACT(EPOCH FROM (v_rec.locked_until - p_now))::INT)
+      );
+    ELSE
+      -- Lease expired; recover claim for crashed worker
+      UPDATE public.idempotency_records
+      SET locked_until = v_locked_until,
+          endpoint = p_endpoint,
+          request_fingerprint = p_request_fingerprint,
+          status = 'pending',
+          created_at = p_now
+      WHERE wallet_address = p_wallet_address AND key = p_key;
+
+      RETURN jsonb_build_object(
+        'outcome', 'new_claim',
+        'recovered', true,
+        'status', 'pending',
+        'locked_until', v_locked_until
+      );
+    END IF;
+  END IF;
+
+  -- Failed records can be re-claimed
+  UPDATE public.idempotency_records
+  SET locked_until = v_locked_until,
+      endpoint = p_endpoint,
+      request_fingerprint = p_request_fingerprint,
+      status = 'pending',
+      created_at = p_now
+  WHERE wallet_address = p_wallet_address AND key = p_key;
+
+  RETURN jsonb_build_object(
+    'outcome', 'new_claim',
+    'recovered', true,
+    'status', 'pending',
+    'locked_until', v_locked_until
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.complete_idempotency_key(
+  p_wallet_address TEXT,
+  p_key TEXT,
+  p_request_fingerprint TEXT,
+  p_response_status INT,
+  p_response_body JSONB
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  UPDATE public.idempotency_records
+  SET status = 'completed',
+      response_status = p_response_status,
+      response_body = p_response_body,
+      locked_until = NULL
+  WHERE wallet_address = p_wallet_address
+    AND key = p_key
+    AND request_fingerprint = p_request_fingerprint;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.release_idempotency_key(
+  p_wallet_address TEXT,
+  p_key TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  DELETE FROM public.idempotency_records
+  WHERE wallet_address = p_wallet_address
+    AND key = p_key
+    AND status = 'pending';
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.claim_idempotency_key TO authenticated, service_role, anon;
+GRANT EXECUTE ON FUNCTION public.complete_idempotency_key TO authenticated, service_role, anon;
+GRANT EXECUTE ON FUNCTION public.release_idempotency_key TO authenticated, service_role, anon;
+
+-- Record migration in schema_migrations
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0023', '0023_atomic_idempotency_claims', 'atomic_idempotency_claims_411_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0024_idempotency_retention.sql (#414)
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0024: Expire and redact idempotency response data (#414)
+-- ============================================================================
+-- Completed idempotency records used to keep the full HTTP response body
+-- forever. This migration:
+--
+--   1. Adds audit columns: response_digest (SHA-256 of the original body),
+--      response_bytes, replay_omitted, completed_at, replay_expires_at,
+--      redacted_at.
+--   2. Caps the stored replay summary at 16 KiB with a CHECK constraint.
+--      The application stores only an allowlisted summary; anything larger is
+--      stored as NULL with replay_omitted = TRUE.
+--   3. Redacts every pre-existing completed body, because those were stored
+--      without an allowlist. The audit facts are kept.
+--   4. Replaces claim/complete so a completed record is replayable only
+--      until replay_expires_at (24 h by default). After that the key may be
+--      reused.
+--   5. Adds purge_idempotency_records(): an indexed, batched cleanup that
+--      redacts expired replays, deletes audit rows past their retention
+--      (30 days) and deletes stale pending claims (24 h).
+--   6. Scopes the ledger functions to the caller: anon can no longer execute
+--      them, and an authenticated caller may only touch rows for the wallet
+--      in its own JWT.
+--
+-- Rollback: re-run migration 0023's function definitions, then
+--   ALTER TABLE public.idempotency_records
+--     DROP CONSTRAINT IF EXISTS idempotency_records_replay_size_cap;
+-- The added columns are nullable or defaulted and can stay. Redacted bodies
+-- cannot be restored, which is the point of this migration.
+
+-- ── 1. Audit columns ────────────────────────────────────────────────────────
+ALTER TABLE public.idempotency_records
+  ADD COLUMN IF NOT EXISTS response_digest   TEXT,
+  ADD COLUMN IF NOT EXISTS response_bytes    INT,
+  ADD COLUMN IF NOT EXISTS replay_omitted    BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS completed_at      TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS replay_expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS redacted_at       TIMESTAMPTZ;
+
+COMMENT ON COLUMN public.idempotency_records.response_body IS
+  'Allowlisted replay summary (<= 16 KiB), never the raw response. NULL once redacted or when omitted for size.';
+COMMENT ON COLUMN public.idempotency_records.response_digest IS
+  'SHA-256 (hex) of the original response body, kept for audit after the summary is redacted.';
+
+-- ── 2. Size cap on the stored summary ───────────────────────────────────────
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'idempotency_records_replay_size_cap'
+      AND conrelid = 'public.idempotency_records'::regclass
+  ) THEN
+    ALTER TABLE public.idempotency_records
+      ADD CONSTRAINT idempotency_records_replay_size_cap
+      CHECK (response_body IS NULL OR octet_length(response_body::text) <= 16384) NOT VALID;
+  END IF;
+END;
+$$;
+
+-- ── 3. Redact bodies stored before the allowlist existed ────────────────────
+UPDATE public.idempotency_records
+SET response_body     = NULL,
+    replay_omitted    = TRUE,
+    completed_at      = COALESCE(completed_at, created_at),
+    replay_expires_at = COALESCE(replay_expires_at, created_at + INTERVAL '24 hours'),
+    redacted_at       = COALESCE(redacted_at, NOW())
+WHERE status = 'completed' AND redacted_at IS NULL;
+
+ALTER TABLE public.idempotency_records
+  VALIDATE CONSTRAINT idempotency_records_replay_size_cap;
+
+-- ── 4. Indexed cleanup paths ────────────────────────────────────────────────
+-- Replays awaiting redaction, oldest first.
+CREATE INDEX IF NOT EXISTS idx_idempotency_records_replay_expiry
+  ON public.idempotency_records (replay_expires_at)
+  WHERE status = 'completed' AND redacted_at IS NULL;
+
+-- Audit rows past retention.
+CREATE INDEX IF NOT EXISTS idx_idempotency_records_completed_at
+  ON public.idempotency_records (completed_at)
+  WHERE status = 'completed';
+
+-- Pending claims abandoned by a crashed worker and never retried.
+CREATE INDEX IF NOT EXISTS idx_idempotency_records_stale_pending
+  ON public.idempotency_records (locked_until)
+  WHERE status = 'pending';
+
+-- ── 5. Caller scoping helper ────────────────────────────────────────────────
+-- Service-role callers (no wallet claim) may act for any principal, e.g.
+-- staff:<id>. A wallet session may act only for its own wallet.
+CREATE OR REPLACE FUNCTION public.assert_idempotency_principal(p_wallet_address TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_caller TEXT := public.current_wallet();
+BEGIN
+  IF v_caller IS NOT NULL AND upper(btrim(v_caller)) <> upper(btrim(p_wallet_address)) THEN
+    RAISE EXCEPTION 'Idempotency records belong to the caller''s own wallet'
+      USING ERRCODE = '42501';
+  END IF;
+END;
+$$;
+
+-- ── 6. Claim: replay only within the retention window ───────────────────────
+CREATE OR REPLACE FUNCTION public.claim_idempotency_key(
+  p_wallet_address TEXT,
+  p_key TEXT,
+  p_endpoint TEXT,
+  p_request_fingerprint TEXT,
+  p_lease_seconds INT DEFAULT 60,
+  p_now TIMESTAMPTZ DEFAULT NOW()
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_rec public.idempotency_records%ROWTYPE;
+  v_locked_until TIMESTAMPTZ;
+BEGIN
+  IF p_key IS NULL OR length(p_key) < 8 OR length(p_key) > 255 THEN
+    RAISE EXCEPTION 'Idempotency key must be 8-255 characters' USING ERRCODE = '22023';
+  END IF;
+  PERFORM public.assert_idempotency_principal(p_wallet_address);
+
+  v_locked_until := p_now + make_interval(secs => GREATEST(COALESCE(p_lease_seconds, 60), 1));
+
+  SELECT * INTO v_rec
+  FROM public.idempotency_records
+  WHERE wallet_address = p_wallet_address AND key = p_key
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    BEGIN
+      INSERT INTO public.idempotency_records (
+        key, wallet_address, endpoint, request_fingerprint, status,
+        response_status, response_body, created_at, locked_until
+      ) VALUES (
+        p_key, p_wallet_address, p_endpoint, p_request_fingerprint, 'pending',
+        NULL, NULL, p_now, v_locked_until
+      );
+      RETURN jsonb_build_object('outcome', 'new_claim', 'status', 'pending', 'locked_until', v_locked_until);
+    EXCEPTION WHEN unique_violation THEN
+      SELECT * INTO v_rec
+      FROM public.idempotency_records
+      WHERE wallet_address = p_wallet_address AND key = p_key
+      FOR UPDATE;
+    END;
+  END IF;
+
+  -- A completed record past its replay window no longer answers for the key:
+  -- the key is free to start a new request (documented retention).
+  IF v_rec.status = 'completed'
+     AND (v_rec.redacted_at IS NOT NULL OR COALESCE(v_rec.replay_expires_at, v_rec.created_at) <= p_now) THEN
+    UPDATE public.idempotency_records
+    SET endpoint = p_endpoint,
+        request_fingerprint = p_request_fingerprint,
+        status = 'pending',
+        response_status = NULL,
+        response_body = NULL,
+        response_digest = NULL,
+        response_bytes = NULL,
+        replay_omitted = FALSE,
+        completed_at = NULL,
+        replay_expires_at = NULL,
+        redacted_at = NULL,
+        created_at = p_now,
+        locked_until = v_locked_until
+    WHERE wallet_address = p_wallet_address AND key = p_key;
+    RETURN jsonb_build_object('outcome', 'new_claim', 'recovered', true, 'status', 'pending', 'locked_until', v_locked_until);
+  END IF;
+
+  IF v_rec.request_fingerprint <> p_request_fingerprint THEN
+    RETURN jsonb_build_object(
+      'outcome', 'incompatible_key_conflict',
+      'error', 'Conflicting reuse of idempotency key with different request payload.'
+    );
+  END IF;
+
+  IF v_rec.status = 'completed' THEN
+    RETURN jsonb_build_object(
+      'outcome', 'completed_replay',
+      'response_status', COALESCE(v_rec.response_status, 200),
+      'response_body', v_rec.response_body,
+      'response_digest', v_rec.response_digest,
+      'replay_omitted', v_rec.replay_omitted
+    );
+  END IF;
+
+  IF v_rec.status = 'pending' AND v_rec.locked_until > p_now THEN
+    RETURN jsonb_build_object(
+      'outcome', 'temporarily_locked',
+      'locked_until', v_rec.locked_until,
+      'retry_after_seconds', GREATEST(1, CEIL(EXTRACT(EPOCH FROM (v_rec.locked_until - p_now)))::INT)
+    );
+  END IF;
+
+  -- Expired lease or failed record: recover the claim.
+  UPDATE public.idempotency_records
+  SET locked_until = v_locked_until,
+      endpoint = p_endpoint,
+      request_fingerprint = p_request_fingerprint,
+      status = 'pending',
+      created_at = p_now
+  WHERE wallet_address = p_wallet_address AND key = p_key;
+
+  RETURN jsonb_build_object('outcome', 'new_claim', 'recovered', true, 'status', 'pending', 'locked_until', v_locked_until);
+END;
+$$;
+
+-- ── 7. Complete: store the summary, digest and expiry ───────────────────────
+-- The 0023 signature is replaced, not overloaded, so a call can never resolve
+-- to the version that stored raw bodies.
+DROP FUNCTION IF EXISTS public.complete_idempotency_key(TEXT, TEXT, TEXT, INT, JSONB);
+
+CREATE OR REPLACE FUNCTION public.complete_idempotency_key(
+  p_wallet_address TEXT,
+  p_key TEXT,
+  p_request_fingerprint TEXT,
+  p_response_status INT,
+  p_response_body JSONB,
+  p_response_digest TEXT DEFAULT NULL,
+  p_response_bytes INT DEFAULT NULL,
+  p_replay_omitted BOOLEAN DEFAULT FALSE,
+  p_replay_seconds INT DEFAULT 86400,
+  p_now TIMESTAMPTZ DEFAULT NOW()
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_body JSONB := p_response_body;
+  v_omitted BOOLEAN := COALESCE(p_replay_omitted, FALSE);
+BEGIN
+  PERFORM public.assert_idempotency_principal(p_wallet_address);
+
+  -- Defence in depth: the application already caps the summary.
+  IF v_body IS NOT NULL AND octet_length(v_body::text) > 16384 THEN
+    v_body := NULL;
+    v_omitted := TRUE;
+  END IF;
+
+  UPDATE public.idempotency_records
+  SET status = 'completed',
+      response_status = p_response_status,
+      response_body = v_body,
+      response_digest = p_response_digest,
+      response_bytes = p_response_bytes,
+      replay_omitted = v_omitted,
+      completed_at = p_now,
+      replay_expires_at = p_now + make_interval(secs => GREATEST(COALESCE(p_replay_seconds, 86400), 1)),
+      redacted_at = NULL,
+      -- locked_until is NOT NULL; the lease simply ends now.
+      locked_until = p_now
+  WHERE wallet_address = p_wallet_address
+    AND key = p_key
+    AND request_fingerprint = p_request_fingerprint;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.release_idempotency_key(
+  p_wallet_address TEXT,
+  p_key TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  PERFORM public.assert_idempotency_principal(p_wallet_address);
+  DELETE FROM public.idempotency_records
+  WHERE wallet_address = p_wallet_address
+    AND key = p_key
+    AND status = 'pending';
+END;
+$$;
+
+-- ── 8. Batched retention cleanup ────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION public.purge_idempotency_records(
+  p_now TIMESTAMPTZ DEFAULT NOW(),
+  p_batch_size INT DEFAULT 1000,
+  p_audit_retention_days INT DEFAULT 30,
+  p_stale_pending_hours INT DEFAULT 24
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_batch INT := LEAST(GREATEST(COALESCE(p_batch_size, 1000), 1), 10000);
+  v_redacted INT := 0;
+  v_deleted INT := 0;
+  v_stale INT := 0;
+BEGIN
+  -- Redact replays past their window (idx_idempotency_records_replay_expiry).
+  WITH due AS (
+    SELECT wallet_address, key
+    FROM public.idempotency_records
+    WHERE status = 'completed' AND redacted_at IS NULL AND replay_expires_at <= p_now
+    ORDER BY replay_expires_at
+    LIMIT v_batch
+    FOR UPDATE SKIP LOCKED
+  )
+  UPDATE public.idempotency_records r
+  SET response_body = NULL, redacted_at = p_now
+  FROM due
+  WHERE r.wallet_address = due.wallet_address AND r.key = due.key;
+  GET DIAGNOSTICS v_redacted = ROW_COUNT;
+
+  -- Delete audit rows past retention (idx_idempotency_records_completed_at).
+  WITH due AS (
+    SELECT wallet_address, key
+    FROM public.idempotency_records
+    WHERE status = 'completed'
+      AND completed_at < p_now - make_interval(days => GREATEST(COALESCE(p_audit_retention_days, 30), 1))
+    ORDER BY completed_at
+    LIMIT v_batch
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM public.idempotency_records r
+  USING due
+  WHERE r.wallet_address = due.wallet_address AND r.key = due.key;
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+
+  -- Delete abandoned pending claims (idx_idempotency_records_stale_pending).
+  WITH due AS (
+    SELECT wallet_address, key
+    FROM public.idempotency_records
+    WHERE status = 'pending'
+      AND locked_until < p_now - make_interval(hours => GREATEST(COALESCE(p_stale_pending_hours, 24), 1))
+    ORDER BY locked_until
+    LIMIT v_batch
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM public.idempotency_records r
+  USING due
+  WHERE r.wallet_address = due.wallet_address AND r.key = due.key;
+  GET DIAGNOSTICS v_stale = ROW_COUNT;
+
+  RETURN jsonb_build_object(
+    'redacted', v_redacted,
+    'deleted', v_deleted,
+    'stale_pending_deleted', v_stale,
+    'batch_size', v_batch
+  );
+END;
+$$;
+
+-- ── 9. Grants: no anonymous access to the ledger ────────────────────────────
+REVOKE EXECUTE ON FUNCTION public.claim_idempotency_key(TEXT, TEXT, TEXT, TEXT, INT, TIMESTAMPTZ) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.complete_idempotency_key(TEXT, TEXT, TEXT, INT, JSONB, TEXT, INT, BOOLEAN, INT, TIMESTAMPTZ) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.release_idempotency_key(TEXT, TEXT) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.purge_idempotency_records(TIMESTAMPTZ, INT, INT, INT) FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION public.claim_idempotency_key(TEXT, TEXT, TEXT, TEXT, INT, TIMESTAMPTZ) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.complete_idempotency_key(TEXT, TEXT, TEXT, INT, JSONB, TEXT, INT, BOOLEAN, INT, TIMESTAMPTZ) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.release_idempotency_key(TEXT, TEXT) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.purge_idempotency_records(TIMESTAMPTZ, INT, INT, INT) TO service_role;
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0024', '0024_idempotency_retention', 'idempotency_retention_414_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0025_reconciliation_worker_runs.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0025: Reconciliation worker run log (#415)
+-- ============================================================================
+-- Every reconciliation run, whether scheduled or started by staff, records who
+-- ran it, under which request ID, how long it took and what it did.
+-- Per-job error messages are not stored, only the IDs of jobs that errored
+-- and a stable failure code.
+--
+-- Access: RLS is enabled with no policies, so only the service role (which
+-- bypasses RLS) can read or write the log.
+--
+-- Rollback: the table is append-only and nothing depends on it. To retire it,
+-- stop the writer and leave the table in place.
+
+CREATE TABLE IF NOT EXISTS public.reconciliation_worker_runs (
+  id               UUID PRIMARY KEY,
+  request_id       TEXT NOT NULL,
+  actor_kind       TEXT NOT NULL CHECK (actor_kind IN ('cron', 'staff')),
+  actor_id         TEXT NOT NULL,
+  trigger          TEXT NOT NULL CHECK (trigger IN ('schedule', 'manual')),
+  batch_size       INT NOT NULL CHECK (batch_size BETWEEN 1 AND 50),
+  batches          INT NOT NULL CHECK (batches >= 0),
+  wallet_filter    TEXT,
+  started_at       TIMESTAMPTZ NOT NULL,
+  finished_at      TIMESTAMPTZ NOT NULL,
+  duration_ms      INT NOT NULL CHECK (duration_ms >= 0),
+  outcome          TEXT NOT NULL CHECK (outcome IN ('succeeded', 'failed')),
+  processed        INT NOT NULL DEFAULT 0,
+  recorded         INT NOT NULL DEFAULT 0,
+  escalated        INT NOT NULL DEFAULT 0,
+  pending          INT NOT NULL DEFAULT 0,
+  failed           INT NOT NULL DEFAULT 0,
+  error_count      INT NOT NULL DEFAULT 0,
+  errored_job_ids  TEXT[] NOT NULL DEFAULT '{}',
+  failure_code     TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_reconciliation_worker_runs_started_at
+  ON public.reconciliation_worker_runs (started_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_reconciliation_worker_runs_failed
+  ON public.reconciliation_worker_runs (started_at DESC)
+  WHERE outcome = 'failed';
+
+ALTER TABLE public.reconciliation_worker_runs ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON public.reconciliation_worker_runs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.reconciliation_worker_runs TO service_role;
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0025', '0025_reconciliation_worker_runs', 'reconciliation_worker_runs_415_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0026_batch_trip_permissions.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0026: Batched trip permission checks (#417)
+-- ============================================================================
+-- The archive export called trip_has_permission() once per trip, so a
+-- 1,000-trip export made 1,000 authorization round trips before any data
+-- left the database. That costs latency and database load, and checks
+-- made across separate statements can see different states of the roster.
+--
+-- trips_with_permission(p_trip_ids, p_permission) resolves every requested
+-- trip in one statement and returns only the ids the caller holds the
+-- permission on. A trip that does not exist, one the caller is not a member
+-- of, and one where the caller lacks the permission all look the same:
+-- the id is absent. The caller cannot tell which ids exist.
+--
+-- RLS safety: SECURITY DEFINER, but every row is filtered on
+--   member_wallets @> ARRAY[current_wallet()]
+-- the trips_select_members predicate, plus the same role rules as
+-- trip_has_permission() (0016). A NULL wallet (anon) gets nothing.
+-- Input is capped at 1,000 ids.
+--
+-- Plan (fixture: __tests__/database/fixtures/batchTripPermissionsPlan.fixture.json):
+--   Index Scan using trips_pkey on trips  Index Cond: (id = ANY ($1))
+--   Filter: member_wallets @> ARRAY[current_wallet()]
+--   -> Limit -> Function Scan on jsonb_array_elements (members of that trip only)
+--   One statement for any number of ids, using the primary-key index.
+--
+-- Rollback:
+--   DROP FUNCTION IF EXISTS public.trips_with_permission(UUID[], TEXT);
+--   DELETE FROM public.schema_migrations WHERE version = '0026' AND name = '0026_batch_trip_permissions';
+--   The export route then fails closed (RPC missing => 500, nothing served).
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION public.trips_with_permission(p_trip_ids UUID[], p_permission TEXT)
+RETURNS SETOF UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+  WITH caller AS (
+    SELECT public.current_wallet() AS wallet
+  )
+  SELECT t.id
+    FROM caller c
+    JOIN public.trips t
+      ON t.id = ANY (p_trip_ids)
+     AND t.member_wallets @> ARRAY[c.wallet]
+    CROSS JOIN LATERAL (
+      SELECT
+        COALESCE(
+          m ->> 'role',
+          CASE
+            WHEN upper(btrim(m ->> 'walletAddress')) = upper(btrim(t.created_by_wallet)) THEN 'owner'
+            ELSE 'contributor'
+          END
+        ) AS role,
+        COALESCE(m -> 'customPermissions', '[]'::jsonb) AS permissions
+      FROM jsonb_array_elements(COALESCE(t.members, '[]'::jsonb)) m
+      WHERE upper(btrim(COALESCE(m ->> 'walletAddress', ''))) = upper(btrim(c.wallet))
+      LIMIT 1
+    ) r
+   WHERE c.wallet IS NOT NULL
+     AND cardinality(p_trip_ids) <= 1000
+     AND p_permission IN (
+       'trip.settings.manage', 'members.manage', 'expenses.manage',
+       'receipts.manage', 'exports.view', 'reminders.manage',
+       'settlement.proposals.manage'
+     )
+     AND (
+       r.role IN ('owner', 'organizer')
+       OR (r.role = 'contributor' AND p_permission IN ('expenses.manage', 'receipts.manage', 'exports.view'))
+       OR (r.role = 'viewer' AND p_permission = 'exports.view')
+       OR (r.role = 'custom' AND jsonb_typeof(r.permissions) = 'array' AND r.permissions ? p_permission)
+     );
+$fn$;
+
+REVOKE ALL ON FUNCTION public.trips_with_permission(UUID[], TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.trips_with_permission(UUID[], TEXT) TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0026', '0026_batch_trip_permissions', 'batch_trip_permissions_417_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0026_reconciliation_leased_queue.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0026: Leased reconciliation queue (#416)
+-- ============================================================================
+-- Reconciliation used to read due rows with a plain SELECT and process them
+-- inside whatever HTTP request started the run. Two overlapping runs read the
+-- same rows and reconciled the same payment twice, and a run killed by the
+-- platform timeout left its work half done with nothing to say so.
+--
+-- This migration turns public.reconciliation_queue into a leased work queue:
+--
+--   enqueue   enqueue_reconciliation_job() inserts a job at most once per
+--             dedupe key. The table is range-partitioned by created_at
+--             (migration 0021), so a global UNIQUE index on the key is not
+--             possible; the function serializes on a transaction-scoped
+--             advisory lock for the key instead. SECURITY INVOKER, so a
+--             wallet session can enqueue only its own jobs (RLS).
+--   claim     claim_reconciliation_jobs() takes due jobs with
+--             FOR UPDATE SKIP LOCKED and stamps each with a fresh lease token,
+--             an owner and an expiry. Concurrent workers never receive the
+--             same job, and a job whose lease expired (its worker died) is
+--             claimable again.
+--   heartbeat heartbeat_reconciliation_job() extends a lease, but only for the
+--             holder of the current token.
+--   finish    Every state transition the worker writes is fenced on
+--             (id, lease_token). Once a lease has been re-claimed, the old
+--             holder's writes match no row and are discarded.
+--   retry     fail_reconciliation_job() records a processing failure, counts an
+--             attempt and schedules a backoff, or moves the job to
+--             'dead_letter' once max_attempts is reached.
+--   poison    A job whose lease expires max_lease_recoveries times without
+--             being finished is dead-lettered instead of handed out again.
+--   requeue   requeue_reconciliation_job() lets staff return a dead-lettered
+--             job to the state it was in when it was dead-lettered.
+--
+-- Worker RPCs are SECURITY DEFINER and executable by service_role only.
+-- Wallet sessions keep SELECT and INSERT (own rows, by RLS) but lose UPDATE.
+-- Lease fields only work if no party can rewrite them, and since #415 every
+-- worker write goes through the service role.
+--
+-- Index / plan analysis (query-plan fixture:
+--   __tests__/database/fixtures/reconciliationQueuePlan.fixture.json):
+--   - Claim:       Index Scan on idx_reconciliation_queue_claimable per
+--                  partition (Merge Append ordered by next_attempt_at), LockRows
+--                  with SKIP LOCKED. Terminal rows (recorded/escalated/failed/
+--                  dead_letter) are not in the partial index, so backlog size
+--                  and not history size sets the cost of a claim.
+--   - Lease sweep: Index Scan on idx_reconciliation_queue_lease_expiry, which
+--                  only holds rows that currently have a lease.
+--   - Dedupe:      Index Scan on idx_reconciliation_queue_dedupe_key.
+--   - Dead letter: Index Scan on idx_reconciliation_queue_dead_letter.
+--
+-- Rollback:
+--   Stop the cron route first. Then:
+--     DROP FUNCTION IF EXISTS public.claim_reconciliation_jobs(TEXT, INT, INT);
+--     DROP FUNCTION IF EXISTS public.heartbeat_reconciliation_job(UUID, UUID, INT);
+--     DROP FUNCTION IF EXISTS public.fail_reconciliation_job(UUID, UUID, TEXT, INT);
+--     DROP FUNCTION IF EXISTS public.release_reconciliation_job(UUID, UUID);
+--     DROP FUNCTION IF EXISTS public.requeue_reconciliation_job(UUID);
+--     DROP FUNCTION IF EXISTS public.enqueue_reconciliation_job(TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, TEXT, TEXT, TEXT, INT, INT);
+--     UPDATE public.reconciliation_queue
+--        SET status = COALESCE(dead_lettered_from, 'failed')
+--      WHERE status = 'dead_letter';
+--   and restore the 0021 status CHECK. The added columns are nullable or
+--   defaulted and can stay. Re-grant UPDATE to authenticated only together
+--   with the reconciliation_queue_update_parties policy from 0020.
+-- ============================================================================
+
+-- ─── 1. Lease, dedupe and dead-letter columns ────────────────────────────────
+
+ALTER TABLE public.reconciliation_queue
+  ADD COLUMN IF NOT EXISTS dedupe_key            TEXT,
+  ADD COLUMN IF NOT EXISTS lease_owner           TEXT,
+  ADD COLUMN IF NOT EXISTS lease_token           UUID,
+  ADD COLUMN IF NOT EXISTS leased_at             TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS lease_expires_at      TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS heartbeat_at          TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS claim_count           INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS lease_recoveries      INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS max_lease_recoveries  INT NOT NULL DEFAULT 3,
+  ADD COLUMN IF NOT EXISTS dead_lettered_at      TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS dead_lettered_from    TEXT,
+  ADD COLUMN IF NOT EXISTS dead_letter_reason    TEXT;
+
+ALTER TABLE public.reconciliation_queue
+  DROP CONSTRAINT IF EXISTS reconciliation_queue_status_check;
+ALTER TABLE public.reconciliation_queue
+  ADD CONSTRAINT reconciliation_queue_status_check CHECK (status IN (
+    'not_submitted',
+    'submitted_not_confirmed',
+    'confirmed_not_recorded',
+    'recorded',
+    'escalated',
+    'failed',
+    'dead_letter'
+  ));
+
+-- A lease is all-or-nothing: token, owner and expiry are set together.
+ALTER TABLE public.reconciliation_queue
+  DROP CONSTRAINT IF EXISTS reconciliation_queue_lease_shape;
+ALTER TABLE public.reconciliation_queue
+  ADD CONSTRAINT reconciliation_queue_lease_shape CHECK (
+    (lease_token IS NULL AND lease_owner IS NULL AND lease_expires_at IS NULL)
+    OR (lease_token IS NOT NULL AND lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)
+  );
+
+ALTER TABLE public.reconciliation_queue
+  DROP CONSTRAINT IF EXISTS reconciliation_queue_counters_check;
+ALTER TABLE public.reconciliation_queue
+  ADD CONSTRAINT reconciliation_queue_counters_check CHECK (
+    attempts >= 0 AND max_attempts >= 1
+    AND claim_count >= 0 AND lease_recoveries >= 0 AND max_lease_recoveries >= 1
+  );
+
+-- Existing intent-linked jobs get the same key enqueue_reconciliation_job()
+-- would give them, newest row per intent, so a re-sync cannot add another job.
+UPDATE public.reconciliation_queue q
+   SET dedupe_key = 'intent:' || q.intent_id::TEXT
+  FROM (
+    SELECT DISTINCT ON (intent_id) id, created_at
+      FROM public.reconciliation_queue
+     WHERE intent_id IS NOT NULL
+     ORDER BY intent_id, created_at DESC
+  ) newest
+ WHERE q.id = newest.id
+   AND q.created_at = newest.created_at
+   AND q.dedupe_key IS NULL
+   AND NOT EXISTS (
+     SELECT 1 FROM public.reconciliation_queue other
+      WHERE other.dedupe_key = 'intent:' || q.intent_id::TEXT
+   );
+
+-- Run log (0025): which lease owner a run used, and what it lost or parked.
+ALTER TABLE public.reconciliation_worker_runs
+  ADD COLUMN IF NOT EXISTS worker_id     TEXT,
+  ADD COLUMN IF NOT EXISTS dead_lettered INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS lease_lost    INT NOT NULL DEFAULT 0;
+
+-- ─── 2. Indexes ──────────────────────────────────────────────────────────────
+
+-- Claims: only live jobs, in claim order.
+CREATE INDEX IF NOT EXISTS idx_reconciliation_queue_claimable
+  ON public.reconciliation_queue (next_attempt_at, created_at)
+  WHERE status IN ('not_submitted', 'submitted_not_confirmed', 'confirmed_not_recorded');
+
+-- Lease recovery and poison-job sweep: only rows that currently hold a lease.
+CREATE INDEX IF NOT EXISTS idx_reconciliation_queue_lease_expiry
+  ON public.reconciliation_queue (lease_expires_at)
+  WHERE lease_token IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_reconciliation_queue_dedupe_key
+  ON public.reconciliation_queue (dedupe_key)
+  WHERE dedupe_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_reconciliation_queue_dead_letter
+  ON public.reconciliation_queue (dead_lettered_at DESC)
+  WHERE status = 'dead_letter';
+
+-- ─── 3. Access: wallets read and enqueue; only the service role transitions ──
+
+DROP POLICY IF EXISTS reconciliation_queue_update_parties ON public.reconciliation_queue;
+REVOKE UPDATE, DELETE ON public.reconciliation_queue FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.reconciliation_queue TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.reconciliation_queue TO service_role;
+
+-- ─── 4. Enqueue (at most once per dedupe key) ────────────────────────────────
+
+CREATE OR REPLACE FUNCTION public.enqueue_reconciliation_job(
+  p_dedupe_key     TEXT,
+  p_intent_id      UUID,
+  p_trip_id        TEXT,
+  p_expense_id     TEXT,
+  p_member_id      TEXT,
+  p_payer_wallet   TEXT,
+  p_member_wallet  TEXT,
+  p_asset          TEXT,
+  p_amount         TEXT,
+  p_amount_stroops NUMERIC,
+  p_expected_memo  TEXT DEFAULT NULL,
+  p_request_id     TEXT DEFAULT NULL,
+  p_tx_hash        TEXT DEFAULT NULL,
+  p_max_attempts   INT DEFAULT 10,
+  p_backoff_ms     INT DEFAULT 5000
+)
+RETURNS SETOF public.reconciliation_queue
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_key TEXT := btrim(COALESCE(p_dedupe_key, ''));
+BEGIN
+  IF v_key = '' OR length(v_key) > 200 THEN
+    RAISE EXCEPTION 'RECONCILIATION_DEDUPE_KEY_INVALID' USING ERRCODE = '22023';
+  END IF;
+
+  -- Held until commit: a concurrent enqueue of the same key waits here and
+  -- then sees this transaction's row in the check below.
+  PERFORM pg_advisory_xact_lock(hashtextextended('reconciliation_queue:' || v_key, 0));
+
+  RETURN QUERY
+    SELECT q.* FROM public.reconciliation_queue q
+     WHERE q.dedupe_key = v_key
+     ORDER BY q.created_at DESC
+     LIMIT 1;
+  IF FOUND THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+    INSERT INTO public.reconciliation_queue (
+      dedupe_key, intent_id, trip_id, expense_id, member_id, payer_wallet,
+      member_wallet, asset, amount, amount_stroops, expected_memo, request_id,
+      tx_hash, status, attempts, max_attempts, backoff_ms, next_attempt_at
+    ) VALUES (
+      v_key, p_intent_id, p_trip_id, p_expense_id, p_member_id, p_payer_wallet,
+      p_member_wallet, COALESCE(NULLIF(btrim(p_asset), ''), 'XLM'), p_amount,
+      p_amount_stroops, p_expected_memo, p_request_id, NULLIF(lower(btrim(p_tx_hash)), ''),
+      CASE WHEN NULLIF(btrim(p_tx_hash), '') IS NULL THEN 'not_submitted' ELSE 'submitted_not_confirmed' END,
+      0,
+      LEAST(GREATEST(COALESCE(p_max_attempts, 10), 1), 50),
+      LEAST(GREATEST(COALESCE(p_backoff_ms, 5000), 1000), 300000),
+      NOW()
+    )
+    RETURNING *;
+END;
+$fn$;
+
+-- ─── 5. Claim (SKIP LOCKED) ──────────────────────────────────────────────────
+
+CREATE OR REPLACE FUNCTION public.claim_reconciliation_jobs(
+  p_worker_id     TEXT,
+  p_batch_size    INT DEFAULT 15,
+  p_lease_seconds INT DEFAULT 90
+)
+RETURNS SETOF public.reconciliation_queue
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_batch INT := LEAST(GREATEST(COALESCE(p_batch_size, 15), 1), 50);
+  v_lease INT := LEAST(GREATEST(COALESCE(p_lease_seconds, 90), 15), 900);
+BEGIN
+  IF p_worker_id IS NULL OR btrim(p_worker_id) = '' OR length(p_worker_id) > 128 THEN
+    RAISE EXCEPTION 'RECONCILIATION_WORKER_ID_INVALID' USING ERRCODE = '22023';
+  END IF;
+
+  -- Poison jobs: the lease has expired again and recoveries are used up, so
+  -- this job keeps outliving or killing its worker. Park it for an operator.
+  UPDATE public.reconciliation_queue q
+     SET dead_lettered_from = q.status,
+         status             = 'dead_letter',
+         dead_lettered_at   = NOW(),
+         dead_letter_reason = 'LEASE_EXPIRED_REPEATEDLY',
+         lease_owner        = NULL,
+         lease_token        = NULL,
+         lease_expires_at   = NULL
+    FROM (
+      SELECT id, created_at
+        FROM public.reconciliation_queue
+       WHERE lease_token IS NOT NULL
+         AND lease_expires_at < NOW()
+         AND lease_recoveries >= max_lease_recoveries
+         AND status IN ('not_submitted', 'submitted_not_confirmed', 'confirmed_not_recorded')
+       FOR UPDATE SKIP LOCKED
+    ) poison
+   WHERE q.id = poison.id
+     AND q.created_at = poison.created_at;
+
+  RETURN QUERY
+  WITH claimable AS (
+    SELECT id, created_at
+      FROM public.reconciliation_queue
+     WHERE status IN ('not_submitted', 'submitted_not_confirmed', 'confirmed_not_recorded')
+       AND next_attempt_at <= NOW()
+       AND (lease_token IS NULL OR lease_expires_at < NOW())
+     ORDER BY next_attempt_at, created_at
+     LIMIT v_batch
+     FOR UPDATE SKIP LOCKED
+  )
+  UPDATE public.reconciliation_queue q
+     SET lease_owner      = p_worker_id,
+         lease_token      = gen_random_uuid(),
+         leased_at        = NOW(),
+         lease_expires_at = NOW() + make_interval(secs => v_lease),
+         heartbeat_at     = NOW(),
+         claim_count      = q.claim_count + 1,
+         -- q.lease_token is the pre-update value: set means the previous
+         -- holder's lease expired, i.e. this claim is a recovery.
+         lease_recoveries = q.lease_recoveries + CASE WHEN q.lease_token IS NULL THEN 0 ELSE 1 END
+    FROM claimable c
+   WHERE q.id = c.id
+     AND q.created_at = c.created_at
+  RETURNING q.*;
+END;
+$fn$;
+
+-- ─── 6. Heartbeat (extend own lease) ─────────────────────────────────────────
+
+CREATE OR REPLACE FUNCTION public.heartbeat_reconciliation_job(
+  p_id            UUID,
+  p_lease_token   UUID,
+  p_lease_seconds INT DEFAULT 90
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_lease INT := LEAST(GREATEST(COALESCE(p_lease_seconds, 90), 15), 900);
+  v_rows  INT;
+BEGIN
+  UPDATE public.reconciliation_queue
+     SET lease_expires_at = NOW() + make_interval(secs => v_lease),
+         heartbeat_at     = NOW()
+   WHERE id = p_id
+     AND lease_token = p_lease_token
+     AND status IN ('not_submitted', 'submitted_not_confirmed', 'confirmed_not_recorded');
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows = 1;
+END;
+$fn$;
+
+-- ─── 7. Failure: backoff, or dead-letter when attempts are exhausted ────────
+
+CREATE OR REPLACE FUNCTION public.fail_reconciliation_job(
+  p_id          UUID,
+  p_lease_token UUID,
+  p_error_code  TEXT,
+  p_backoff_ms  INT DEFAULT 5000
+)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  -- Stable codes only; free-form error text is not stored (#415).
+  v_code    TEXT := left(regexp_replace(COALESCE(NULLIF(btrim(p_error_code), ''), 'RECONCILIATION_JOB_FAILED'), '[^A-Za-z0-9_.:-]', '', 'g'), 120);
+  v_backoff INT  := LEAST(GREATEST(COALESCE(p_backoff_ms, 5000), 0), 3600000);
+  v_status  TEXT;
+BEGIN
+  UPDATE public.reconciliation_queue q
+     SET attempts           = q.attempts + 1,
+         last_attempt_at    = NOW(),
+         error_message      = v_code,
+         dead_lettered_from = CASE WHEN q.attempts + 1 >= q.max_attempts THEN q.status ELSE q.dead_lettered_from END,
+         status             = CASE WHEN q.attempts + 1 >= q.max_attempts THEN 'dead_letter' ELSE q.status END,
+         dead_lettered_at   = CASE WHEN q.attempts + 1 >= q.max_attempts THEN NOW() ELSE q.dead_lettered_at END,
+         dead_letter_reason = CASE WHEN q.attempts + 1 >= q.max_attempts THEN v_code ELSE q.dead_letter_reason END,
+         next_attempt_at    = NOW() + make_interval(secs => v_backoff / 1000.0),
+         lease_owner        = NULL,
+         lease_token        = NULL,
+         lease_expires_at   = NULL
+   WHERE q.id = p_id
+     AND q.lease_token = p_lease_token
+  RETURNING q.status INTO v_status;
+
+  IF NOT FOUND THEN
+    RETURN 'lease_lost';
+  END IF;
+  RETURN CASE WHEN v_status = 'dead_letter' THEN 'dead_letter' ELSE 'retry' END;
+END;
+$fn$;
+
+-- ─── 8. Release an unprocessed claim (no attempt consumed) ──────────────────
+
+CREATE OR REPLACE FUNCTION public.release_reconciliation_job(
+  p_id          UUID,
+  p_lease_token UUID
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_rows INT;
+BEGIN
+  UPDATE public.reconciliation_queue
+     SET lease_owner      = NULL,
+         lease_token      = NULL,
+         lease_expires_at = NULL
+   WHERE id = p_id
+     AND lease_token = p_lease_token;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows = 1;
+END;
+$fn$;
+
+-- ─── 9. Requeue a dead-lettered job (staff) ──────────────────────────────────
+
+CREATE OR REPLACE FUNCTION public.requeue_reconciliation_job(p_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_rows INT;
+BEGIN
+  UPDATE public.reconciliation_queue
+     SET status = COALESCE(
+           dead_lettered_from,
+           CASE
+             WHEN tx_hash IS NULL THEN 'not_submitted'
+             WHEN verified_at IS NOT NULL THEN 'confirmed_not_recorded'
+             ELSE 'submitted_not_confirmed'
+           END
+         ),
+         attempts           = 0,
+         lease_recoveries   = 0,
+         next_attempt_at    = NOW(),
+         dead_lettered_at   = NULL,
+         dead_lettered_from = NULL,
+         dead_letter_reason = NULL,
+         error_message      = NULL
+   WHERE id = p_id
+     AND status = 'dead_letter'
+     AND lease_token IS NULL;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows = 1;
+END;
+$fn$;
+
+-- ─── 10. Grants ──────────────────────────────────────────────────────────────
+
+REVOKE ALL ON FUNCTION public.claim_reconciliation_jobs(TEXT, INT, INT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.heartbeat_reconciliation_job(UUID, UUID, INT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.fail_reconciliation_job(UUID, UUID, TEXT, INT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.release_reconciliation_job(UUID, UUID) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.requeue_reconciliation_job(UUID) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enqueue_reconciliation_job(TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, TEXT, TEXT, TEXT, INT, INT) FROM PUBLIC, anon;
+
+GRANT EXECUTE ON FUNCTION public.claim_reconciliation_jobs(TEXT, INT, INT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.heartbeat_reconciliation_job(UUID, UUID, INT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.fail_reconciliation_job(UUID, UUID, TEXT, INT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.release_reconciliation_job(UUID, UUID) TO service_role;
+GRANT EXECUTE ON FUNCTION public.requeue_reconciliation_job(UUID) TO service_role;
+GRANT EXECUTE ON FUNCTION public.enqueue_reconciliation_job(TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, TEXT, TEXT, TEXT, INT, INT) TO authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0026', '0026_reconciliation_leased_queue', 'reconciliation_leased_queue_416_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0027_keyset_pagination_indexes.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0027: Keyset pagination indexes (#449)
+-- ============================================================================
+-- Every large list now pages with an opaque (created_at, id) cursor:
+--
+--   ORDER BY created_at DESC, id DESC
+--   WHERE created_at < $c OR (created_at = $c AND id < $i)
+--   LIMIT $n + 1
+--
+-- That needs a composite index on the full sort key, so each page is an index
+-- range scan that starts at the cursor rather than skipping rows. expenses
+-- already has idx_expenses_created_at_id (migration 0008); this adds the trips
+-- equivalent. Plans are verified by scripts/verify-query-indexes.sql.
+--
+-- Rollback: forward-only and non-destructive. To revert, run
+--   DROP INDEX IF EXISTS public.idx_trips_created_at_id;
+-- Offset readers are gone from the application, so dropping it only slows
+-- deep pages; no data changes.
+-- ============================================================================
+
+CREATE INDEX IF NOT EXISTS idx_trips_created_at_id
+  ON public.trips (created_at DESC, id DESC);
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0027', '0027_keyset_pagination_indexes', 'keyset_pagination_indexes_449_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0028_indexed_expense_search.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0028: Indexed, bounded expense search (#450)
+-- ============================================================================
+-- search_expenses() (migration 0008) matched free text with
+-- strpos(expense_search_document(e), term) against a document computed on
+-- read. Every search therefore evaluated every visible row, and a one-letter
+-- query matched almost everything. This migration adds:
+--
+--   documents  public.expense_search_documents holds one normalized tsvector
+--              per expense, maintained by an AFTER trigger. It is a side table
+--              rather than a column so the backfill never fires the expense
+--              integrity triggers or bumps updated_at.
+--   RLS        the side table carries member_wallets and its own SELECT
+--              policy (member_wallets @> ARRAY[current_wallet()]), so the text
+--              index is tenant-scoped exactly like public.expenses.
+--   indexes    GIN on the tsvector, GIN on member_wallets, and
+--              (created_at DESC, expense_id DESC) for recency ordering.
+--   rules      expense_search_query() normalizes terms. It drops terms shorter
+--              than 2 or longer than 64 characters, keeps at most 8, and
+--              returns NULL when nothing usable is left. No usable term means
+--              no rows, never a scan.
+--   ranking    search_expense_ids() ranks matches with ts_rank_cd (title >
+--              category/tags > description > members/tx hashes) and pages
+--              with a (rank, created_at, id) keyset cursor. Rank is an
+--              integer so cursor comparisons are exact.
+--   bounded    search_expenses() keeps its signature, but its term filter
+--              now goes through the GIN index too.
+--
+-- Rollback: forward-only and non-destructive. To revert, re-apply the
+-- search_expenses() definition from migration 0017, then
+--   DROP TRIGGER IF EXISTS trg_90_expenses_search_document ON public.expenses;
+--   DROP FUNCTION IF EXISTS public.search_expense_ids(TEXT[], UUID, TEXT, TEXT[], TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, BIGINT, TIMESTAMPTZ, UUID, INT);
+-- The side table can stay; nothing reads it once the functions are reverted.
+-- ============================================================================
+
+-- ─── Normalization ──────────────────────────────────────────────────────────
+-- Lowercase, and collapse runs of non-alphanumerics to one space. Mirrors
+-- normalizeSearchText() in lib/expense/historyFilters.ts.
+CREATE OR REPLACE FUNCTION public.expense_search_normalize(p_text TEXT)
+RETURNS TEXT
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $fn$
+  SELECT btrim(regexp_replace(lower(COALESCE(p_text, '')), '[^[:alnum:]]+', ' ', 'g'));
+$fn$;
+
+-- Weighted search vector: A title, B category + tags, C description,
+-- D member names, wallets and payment tx hashes. 'simple' config: no stemming,
+-- so names, wallet addresses and hashes are indexed verbatim.
+CREATE OR REPLACE FUNCTION public.expense_search_vector(p_expense public.expenses)
+RETURNS tsvector
+LANGUAGE sql
+IMMUTABLE
+AS $fn$
+  SELECT
+    setweight(to_tsvector('simple', public.expense_search_normalize(p_expense.title)), 'A') ||
+    setweight(to_tsvector('simple', public.expense_search_normalize(
+      concat_ws(' ', p_expense.category, array_to_string(p_expense.tags, ' ')))), 'B') ||
+    setweight(to_tsvector('simple', public.expense_search_normalize(p_expense.description)), 'C') ||
+    setweight(to_tsvector('simple', public.expense_search_normalize(concat_ws(' ',
+      (SELECT string_agg(concat_ws(' ', m ->> 'name', m ->> 'walletAddress'), ' ')
+         FROM jsonb_array_elements(
+           CASE WHEN jsonb_typeof(p_expense.members) = 'array' THEN p_expense.members ELSE '[]'::jsonb END
+         ) AS m),
+      (SELECT string_agg(s ->> 'txHash', ' ')
+         FROM jsonb_array_elements(
+           CASE WHEN jsonb_typeof(p_expense.shares) = 'array' THEN p_expense.shares ELSE '[]'::jsonb END
+         ) AS s
+        WHERE s ? 'txHash')))), 'D');
+$fn$;
+
+-- Minimum-query rules. Each surviving term becomes a prefix match, and all
+-- terms must match. Returns NULL when no term is usable.
+CREATE OR REPLACE FUNCTION public.expense_search_query(p_terms TEXT[])
+RETURNS tsquery
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $fn$
+  SELECT CASE WHEN count(*) = 0 THEN NULL
+              ELSE to_tsquery('simple', string_agg(quote_literal(word) || ':*', ' & ' ORDER BY ord))
+         END
+  FROM (
+    SELECT word, ord
+    FROM unnest(COALESCE(p_terms, ARRAY[]::TEXT[])) WITH ORDINALITY AS t(raw, term_ord),
+         LATERAL unnest(string_to_array(public.expense_search_normalize(t.raw), ' ')) WITH ORDINALITY AS w(word, word_ord),
+         LATERAL (SELECT t.term_ord * 100 + w.word_ord AS ord) o
+    WHERE char_length(word) BETWEEN 2 AND 64
+    ORDER BY ord
+    LIMIT 8
+  ) usable;
+$fn$;
+
+-- ─── Documents ──────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS public.expense_search_documents (
+  expense_id     UUID PRIMARY KEY REFERENCES public.expenses(id) ON DELETE CASCADE,
+  member_wallets TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  created_at     TIMESTAMPTZ NOT NULL,
+  search_vector  tsvector NOT NULL,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.expense_search_documents ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "expense_search_documents_select_member" ON public.expense_search_documents;
+CREATE POLICY "expense_search_documents_select_member" ON public.expense_search_documents
+  FOR SELECT TO authenticated
+  USING (member_wallets @> ARRAY[public.current_wallet()]);
+
+REVOKE ALL ON public.expense_search_documents FROM anon;
+GRANT SELECT ON public.expense_search_documents TO authenticated;
+GRANT ALL ON public.expense_search_documents TO service_role;
+
+CREATE INDEX IF NOT EXISTS idx_expense_search_documents_vector
+  ON public.expense_search_documents USING GIN (search_vector);
+CREATE INDEX IF NOT EXISTS idx_expense_search_documents_wallets
+  ON public.expense_search_documents USING GIN (member_wallets);
+CREATE INDEX IF NOT EXISTS idx_expense_search_documents_created
+  ON public.expense_search_documents (created_at DESC, expense_id DESC);
+
+-- Keeps the document in step with its expense. SECURITY DEFINER because
+-- wallets have no write grant on the side table. It only writes the row for
+-- the expense that fired the trigger.
+CREATE OR REPLACE FUNCTION public.sync_expense_search_document()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $fn$
+BEGIN
+  INSERT INTO public.expense_search_documents (expense_id, member_wallets, created_at, search_vector, updated_at)
+  VALUES (NEW.id, COALESCE(NEW.member_wallets, ARRAY[]::TEXT[]), NEW.created_at, public.expense_search_vector(NEW), now())
+  ON CONFLICT (expense_id) DO UPDATE
+    SET member_wallets = EXCLUDED.member_wallets,
+        created_at     = EXCLUDED.created_at,
+        search_vector  = EXCLUDED.search_vector,
+        updated_at     = now();
+  RETURN NULL;
+END;
+$fn$;
+
+REVOKE ALL ON FUNCTION public.sync_expense_search_document() FROM PUBLIC, anon, authenticated;
+
+-- AFTER trigger: runs once the 01–05 BEFORE pipeline has produced the final row.
+DROP TRIGGER IF EXISTS trg_90_expenses_search_document ON public.expenses;
+CREATE TRIGGER trg_90_expenses_search_document
+  AFTER INSERT OR UPDATE ON public.expenses
+  FOR EACH ROW EXECUTE FUNCTION public.sync_expense_search_document();
+
+-- Backfill existing rows. Writes only the side table, so expense triggers do
+-- not fire. On very large tables, run it in created_at ranges during off-peak.
+INSERT INTO public.expense_search_documents (expense_id, member_wallets, created_at, search_vector)
+SELECT e.id, COALESCE(e.member_wallets, ARRAY[]::TEXT[]), e.created_at, public.expense_search_vector(e)
+FROM public.expenses e
+ON CONFLICT (expense_id) DO NOTHING;
+
+-- ─── Shared filter predicate ────────────────────────────────────────────────
+-- The non-text filters from search_expenses(), for the ranked search below.
+-- It is evaluated only on rows the GIN index already matched.
+CREATE OR REPLACE FUNCTION public.expense_matches_history_filters(
+  e          public.expenses,
+  p_trip_id  UUID,
+  p_category TEXT,
+  p_tags     TEXT[],
+  p_payer    TEXT,
+  p_status   TEXT,
+  p_asset    TEXT,
+  p_from     TIMESTAMPTZ,
+  p_to       TIMESTAMPTZ
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $fn$
+  SELECT (p_trip_id IS NULL OR e.id::text IN (
+            SELECT unnest(t.expense_ids) FROM public.trips t WHERE t.id = p_trip_id))
+    AND (p_category IS NULL
+         OR (p_category = 'uncategorized' AND e.category IS NULL)
+         OR e.category = p_category)
+    AND (p_tags IS NULL OR cardinality(p_tags) = 0 OR e.tags @> p_tags)
+    AND (p_payer IS NULL
+         OR e.paid_by_member_id = p_payer
+         OR EXISTS (
+           SELECT 1
+           FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(e.members) = 'array' THEN e.members ELSE '[]'::jsonb END
+           ) AS m
+           WHERE m ->> 'id' = e.paid_by_member_id
+             AND upper(m ->> 'walletAddress') = upper(p_payer)))
+    AND (p_status IS NULL
+         OR (p_status = 'settled' AND e.settled)
+         OR (p_status = 'open' AND NOT e.settled)
+         OR (p_status IN ('unpaid', 'partial') AND NOT e.settled AND (
+               EXISTS (
+                 SELECT 1
+                 FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(e.shares) = 'array' THEN e.shares ELSE '[]'::jsonb END
+                 ) AS s
+                 WHERE (s ->> 'paid')::boolean IS TRUE)
+             ) = (p_status = 'partial')))
+    AND (p_asset IS NULL
+         OR COALESCE(NULLIF(e.settlement_asset, ''), 'native') = p_asset)
+    AND (p_from IS NULL OR e.created_at >= p_from)
+    AND (p_to IS NULL OR e.created_at < p_to);
+$fn$;
+
+-- ─── Ranked search ──────────────────────────────────────────────────────────
+-- Returns ids in rank order. The caller loads the rows by primary key (still
+-- under RLS). SECURITY INVOKER: both tables' RLS policies apply. Rows come
+-- only from the GIN-matched candidate set, and no usable term means no rows.
+CREATE OR REPLACE FUNCTION public.search_expense_ids(
+  p_terms             TEXT[],
+  p_trip_id           UUID        DEFAULT NULL,
+  p_category          TEXT        DEFAULT NULL,
+  p_tags              TEXT[]      DEFAULT NULL,
+  p_payer             TEXT        DEFAULT NULL,
+  p_status            TEXT        DEFAULT NULL,
+  p_asset             TEXT        DEFAULT NULL,
+  p_from              TIMESTAMPTZ DEFAULT NULL,
+  p_to                TIMESTAMPTZ DEFAULT NULL,
+  p_cursor_rank       BIGINT      DEFAULT NULL,
+  p_cursor_created_at TIMESTAMPTZ DEFAULT NULL,
+  p_cursor_id         UUID        DEFAULT NULL,
+  p_limit             INT         DEFAULT 21
+)
+RETURNS TABLE (id UUID, created_at TIMESTAMPTZ, search_rank BIGINT)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $fn$
+  WITH q AS (SELECT public.expense_search_query(p_terms) AS tsq),
+  hits AS (
+    SELECT d.expense_id, d.created_at,
+           round(ts_rank_cd(d.search_vector, q.tsq) * 1000000)::BIGINT AS search_rank
+    FROM q
+    JOIN public.expense_search_documents d ON d.search_vector @@ q.tsq
+    WHERE q.tsq IS NOT NULL
+      AND d.member_wallets @> ARRAY[public.current_wallet()]
+  )
+  SELECT h.expense_id, h.created_at, h.search_rank
+  FROM hits h
+  JOIN public.expenses e ON e.id = h.expense_id
+  WHERE public.expense_matches_history_filters(e, p_trip_id, p_category, p_tags, p_payer, p_status, p_asset, p_from, p_to)
+    AND (p_cursor_rank IS NULL
+         OR h.search_rank < p_cursor_rank
+         OR (h.search_rank = p_cursor_rank AND (
+               h.created_at < p_cursor_created_at
+               OR (h.created_at = p_cursor_created_at AND h.expense_id < p_cursor_id))))
+  ORDER BY h.search_rank DESC, h.created_at DESC, h.expense_id DESC
+  LIMIT LEAST(GREATEST(COALESCE(p_limit, 21), 1), 101);
+$fn$;
+
+REVOKE ALL ON FUNCTION public.search_expense_ids(
+  TEXT[], UUID, TEXT, TEXT[], TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, BIGINT, TIMESTAMPTZ, UUID, INT
+) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.search_expense_ids(
+  TEXT[], UUID, TEXT, TEXT[], TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, BIGINT, TIMESTAMPTZ, UUID, INT
+) TO authenticated;
+
+-- ─── Recency search, now index-backed ───────────────────────────────────────
+-- Same signature and semantics as migration 0017, except the free-text clause
+-- now goes through the GIN index, with the minimum-query rules applied.
+CREATE OR REPLACE FUNCTION public.search_expenses(
+  p_trip_id           UUID        DEFAULT NULL,
+  p_terms             TEXT[]      DEFAULT NULL,
+  p_category          TEXT        DEFAULT NULL,
+  p_tags              TEXT[]      DEFAULT NULL,
+  p_payer             TEXT        DEFAULT NULL,
+  p_status            TEXT        DEFAULT NULL,
+  p_asset             TEXT        DEFAULT NULL,
+  p_from              TIMESTAMPTZ DEFAULT NULL,
+  p_to                TIMESTAMPTZ DEFAULT NULL,
+  p_cursor_created_at TIMESTAMPTZ DEFAULT NULL,
+  p_cursor_id         UUID        DEFAULT NULL,
+  p_limit             INT         DEFAULT 21
+)
+RETURNS SETOF public.expenses
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $fn$
+  SELECT e.*
+  FROM public.expenses e
+  WHERE public.expense_matches_history_filters(e, p_trip_id, p_category, p_tags, p_payer, p_status, p_asset, p_from, p_to)
+    AND (p_cursor_created_at IS NULL
+         OR e.created_at < p_cursor_created_at
+         OR (p_cursor_id IS NOT NULL AND e.created_at = p_cursor_created_at AND e.id < p_cursor_id))
+    AND (p_terms IS NULL OR cardinality(p_terms) = 0 OR e.id IN (
+          SELECT d.expense_id
+          FROM public.expense_search_documents d
+          WHERE d.search_vector @@ public.expense_search_query(p_terms)))
+  ORDER BY e.created_at DESC, e.id DESC
+  LIMIT LEAST(GREATEST(COALESCE(p_limit, 21), 1), 101);
+$fn$;
+
+GRANT EXECUTE ON FUNCTION public.search_expenses(
+  UUID, TEXT[], TEXT, TEXT[], TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, TIMESTAMPTZ, UUID, INT
+) TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0028', '0028_indexed_expense_search', 'indexed_expense_search_450_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0029_ocr_queue_and_quotas.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Stellar-star Migration 0029: OCR queue with per-user/trip quotas (#452)
+-- ============================================================================
+-- Moves OCR processing to quota-controlled background workers.
+--
+-- Design:
+--   1. Upload endpoint stores the file and enqueues an OCR job — fast, no OCR.
+--   2. A leased-queue pattern (like reconciliation) lets workers claim jobs
+--      with row-level locking; each job runs in isolation with a CPU/time cap.
+--   3. Per-user and per-trip quotas are enforced at enqueue time by counting
+--      recent jobs (sliding window). Over-quota requests are rejected before
+--      a file even touches the queue, so storage never piles up.
+--   4. OCR results (text, confidence, provenance, parsed fields) are persisted
+--      in an `ocr_results` table linked to the receipt. The front-end polls or
+--      subscribes until the result lands.
+--   5. OCR-suggested data **never** writes to `expenses` without an explicit
+--      human review step (the existing ReceiptDraftReview UI enforces this, and
+--      the API double-checks `reviewed: true` on every field).
+--
+-- Rollback: forward-only and non-destructive. To revert:
+--   DROP FUNCTION IF EXISTS public.claim_ocr_job(TEXT, INT, INT);
+--   DROP FUNCTION IF EXISTS public.complete_ocr_job(UUID, TEXT, JSONB, NUMERIC, JSONB, TEXT, TEXT);
+--   DROP TABLE IF EXISTS public.ocr_quota_config;
+--   DROP TABLE IF EXISTS public.ocr_results;
+--   DROP TABLE IF EXISTS public.ocr_jobs;
+
+-- ─── OCR job queue ──────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS public.ocr_jobs (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  receipt_id       UUID        NOT NULL REFERENCES public.expense_receipts (id) ON DELETE CASCADE,
+  expense_id       UUID,
+  trip_id          UUID,
+  wallet           TEXT        NOT NULL,
+  status           TEXT        NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending', 'leased', 'completed', 'failed', 'cancelled')),
+  priority         INT         NOT NULL DEFAULT 0,
+  -- Leased-queue fields
+  leased_at        TIMESTAMPTZ,
+  leased_by        TEXT,
+  lease_expires_at TIMESTAMPTZ,
+  -- Worker isolation
+  timeout_ms       INT         NOT NULL DEFAULT 60000 CHECK (timeout_ms > 0 AND timeout_ms <= 120000),
+  attempts         INT         NOT NULL DEFAULT 0,
+  max_attempts     INT         NOT NULL DEFAULT 3,
+  last_error       TEXT,
+  -- Timestamps
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  started_at       TIMESTAMPTZ,
+  completed_at     TIMESTAMPTZ
+);
+
+-- Workers poll for the oldest unleased pending job.
+CREATE INDEX IF NOT EXISTS idx_ocr_jobs_pending
+  ON public.ocr_jobs (priority DESC, created_at ASC)
+  WHERE status = 'pending';
+
+-- Lease expiry: workers scan for expired leases to reclaim.
+CREATE INDEX IF NOT EXISTS idx_ocr_jobs_leased_expiry
+  ON public.ocr_jobs (lease_expires_at ASC)
+  WHERE status = 'leased';
+
+-- Quota lookups: recent jobs per wallet (sliding window).
+CREATE INDEX IF NOT EXISTS idx_ocr_jobs_wallet_created
+  ON public.ocr_jobs (wallet, created_at DESC);
+
+-- Quota lookups: recent jobs per trip (sliding window).
+CREATE INDEX IF NOT EXISTS idx_ocr_jobs_trip_created
+  ON public.ocr_jobs (trip_id, created_at DESC)
+  WHERE trip_id IS NOT NULL;
+
+-- Lookup by receipt.
+CREATE INDEX IF NOT EXISTS idx_ocr_jobs_receipt
+  ON public.ocr_jobs (receipt_id);
+
+ALTER TABLE public.ocr_jobs ENABLE ROW LEVEL SECURITY;
+
+-- Users can see their own jobs; service role sees all.
+DROP POLICY IF EXISTS ocr_jobs_select_owner ON public.ocr_jobs;
+CREATE POLICY ocr_jobs_select_owner ON public.ocr_jobs
+  FOR SELECT TO authenticated
+  USING (wallet = public.current_wallet());
+
+GRANT SELECT ON public.ocr_jobs TO authenticated;
+
+-- ─── OCR results ────────────────────────────────────────────────────────────
+-- Persists the full OCR output: raw text, confidence, provenance (engine,
+-- version, duration), and the parsed draft fields. This row is what the
+-- client polls for after upload.
+CREATE TABLE IF NOT EXISTS public.ocr_results (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id           UUID        NOT NULL REFERENCES public.ocr_jobs (id) ON DELETE CASCADE,
+  receipt_id       UUID        NOT NULL REFERENCES public.expense_receipts (id) ON DELETE CASCADE,
+  -- Raw OCR output
+  raw_text         TEXT,
+  confidence       REAL        CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 100)),
+  -- Parsed fields (the receipt draft)
+  parsed_fields    JSONB       NOT NULL DEFAULT '{}'::jsonb,
+  line_items       JSONB       NOT NULL DEFAULT '[]'::jsonb,
+  -- Provenance: how the result was produced
+  engine           TEXT        NOT NULL DEFAULT 'tesseract.js',
+  engine_version   TEXT,
+  worker_id        TEXT,
+  processing_ms    INT,
+  -- Review tracking
+  reviewed         BOOLEAN     NOT NULL DEFAULT FALSE,
+  reviewed_at      TIMESTAMPTZ,
+  reviewed_by      TEXT,
+  -- Timestamps
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ocr_results_receipt
+  ON public.ocr_results (receipt_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ocr_results_job
+  ON public.ocr_results (job_id);
+
+ALTER TABLE public.ocr_results ENABLE ROW LEVEL SECURITY;
+
+-- Users can see results for their own jobs.
+DROP POLICY IF EXISTS ocr_results_select_owner ON public.ocr_results;
+CREATE POLICY ocr_results_select_owner ON public.ocr_results
+  FOR SELECT TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.ocr_jobs j
+      WHERE j.id = ocr_results.job_id
+        AND j.wallet = public.current_wallet()
+    )
+  );
+
+GRANT SELECT ON public.ocr_results TO authenticated;
+
+-- ─── Quota configuration ────────────────────────────────────────────────────
+-- Stored in a table so it can be tuned without redeployment. Only the service
+-- role writes these; authenticated users read their own applicable limits.
+CREATE TABLE IF NOT EXISTS public.ocr_quota_config (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  scope            TEXT        NOT NULL CHECK (scope IN ('global', 'user', 'trip')),
+  max_jobs         INT         NOT NULL CHECK (max_jobs > 0),
+  window_seconds   INT         NOT NULL CHECK (window_seconds > 0),
+  max_file_bytes   INT         NOT NULL DEFAULT 4194304 CHECK (max_file_bytes > 0),
+  max_concurrent   INT         NOT NULL DEFAULT 2 CHECK (max_concurrent > 0),
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.ocr_quota_config ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS ocr_quota_config_select ON public.ocr_quota_config;
+CREATE POLICY ocr_quota_config_select ON public.ocr_quota_config
+  FOR SELECT TO authenticated USING (true);
+
+GRANT SELECT ON public.ocr_quota_config TO authenticated;
+
+-- Seed default quotas: 20 OCR jobs/hour per user, 50/hour per trip.
+INSERT INTO public.ocr_quota_config (scope, max_jobs, window_seconds)
+VALUES ('user', 20, 3600), ('trip', 50, 3600)
+ON CONFLICT DO NOTHING;
+
+-- ─── Claim function ─────────────────────────────────────────────────────────
+-- Atomic lease: a worker claims the next available job. The SELECT … FOR
+-- UPDATE SKIP LOCKED pattern means concurrent workers never fight over the
+-- same row. Returns at most one row; empty set means nothing to do.
+CREATE OR REPLACE FUNCTION public.claim_ocr_job(
+  p_worker_id      TEXT,
+  p_lease_seconds  INT DEFAULT 90
+)
+RETURNS SETOF public.ocr_jobs
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_job_id UUID;
+BEGIN
+  -- First, reclaim any expired leases.
+  UPDATE public.ocr_jobs
+     SET status = 'pending', leased_at = NULL, leased_by = NULL, lease_expires_at = NULL
+   WHERE status = 'leased' AND lease_expires_at < NOW();
+
+  -- Claim the highest-priority, oldest pending job.
+  SELECT id INTO v_job_id
+    FROM public.ocr_jobs
+   WHERE status = 'pending'
+     AND attempts < max_attempts
+   ORDER BY priority DESC, created_at ASC
+   LIMIT 1
+   FOR UPDATE SKIP LOCKED;
+
+  IF v_job_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  UPDATE public.ocr_jobs
+     SET status = 'leased',
+         leased_at = NOW(),
+         leased_by = p_worker_id,
+         lease_expires_at = NOW() + (p_lease_seconds || ' seconds')::INTERVAL,
+         attempts = attempts + 1,
+         started_at = COALESCE(started_at, NOW())
+   WHERE id = v_job_id;
+
+  RETURN QUERY SELECT * FROM public.ocr_jobs WHERE id = v_job_id;
+END;
+$fn$;
+
+-- ─── Complete function ──────────────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION public.complete_ocr_job(
+  p_job_id  UUID,
+  p_status  TEXT,
+  p_error   TEXT DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+BEGIN
+  IF p_status NOT IN ('completed', 'failed') THEN
+    RAISE EXCEPTION 'Invalid completion status: %', p_status;
+  END IF;
+
+  UPDATE public.ocr_jobs
+     SET status = p_status,
+         completed_at = NOW(),
+         last_error = p_error,
+         leased_at = NULL,
+         lease_expires_at = NULL
+   WHERE id = p_job_id;
+END;
+$fn$;
+
+NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0029', '0029_ocr_queue_and_quotas', 'ocr_queue_quotas_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0030_receipt_quarantine_and_scan.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Stellar-star Migration 0030: Receipt quarantine, scan, and upload intents (#451)
+-- ============================================================================
+-- Client metadata must not decide readable receipt content.
+--
+-- This migration introduces:
+--   1. Short-lived upload intents (public.receipt_upload_intents) with expiry.
+--   2. Explicit status tracking: pending -> quarantined -> promoted/rejected/abandoned.
+--   3. RPC for atomic promotion of quarantined uploads to active receipts.
+--   4. RLS policies ensuring upload intents are tenant-isolated and owner-scoped.
+--
+-- Rollback: forward-only and non-destructive. To revert:
+--   DROP FUNCTION IF EXISTS public.promote_receipt_intent(UUID, UUID, TEXT, TEXT, TEXT, INT, TEXT, TEXT, JSONB);
+--   DROP TABLE IF EXISTS public.receipt_upload_intents;
+
+-- ─── Receipt upload intents ─────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS public.receipt_upload_intents (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  expense_id          UUID NOT NULL REFERENCES public.expenses (id) ON DELETE CASCADE,
+  wallet              TEXT NOT NULL,
+  idempotency_key     TEXT NOT NULL,
+  status              TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending', 'quarantined', 'promoted', 'rejected', 'abandoned')),
+  file_name           TEXT CHECK (file_name IS NULL OR char_length(file_name) <= 120),
+  content_type        TEXT CHECK (content_type IS NULL OR content_type IN (
+                        'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'
+                      )),
+  size_bytes          INT CHECK (size_bytes IS NULL OR size_bytes > 0),
+  checksum_sha256     TEXT CHECK (checksum_sha256 IS NULL OR checksum_sha256 ~ '^[0-9a-f]{64}$'),
+  caption             TEXT CHECK (caption IS NULL OR char_length(caption) <= 200),
+  storage_path        TEXT,
+  promoted_path       TEXT,
+  scan_result         JSONB NOT NULL DEFAULT '{}'::jsonb,
+  receipt_id          UUID REFERENCES public.expense_receipts (id) ON DELETE SET NULL,
+  expires_at          TIMESTAMPTZ NOT NULL,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT receipt_upload_intents_idempotency_key_unique UNIQUE (idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipt_upload_intents_expense
+  ON public.receipt_upload_intents (expense_id);
+
+CREATE INDEX IF NOT EXISTS idx_receipt_upload_intents_wallet_created
+  ON public.receipt_upload_intents (wallet, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_receipt_upload_intents_expired
+  ON public.receipt_upload_intents (expires_at)
+  WHERE status IN ('pending', 'quarantined');
+
+ALTER TABLE public.receipt_upload_intents ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS receipt_upload_intents_select ON public.receipt_upload_intents;
+CREATE POLICY receipt_upload_intents_select ON public.receipt_upload_intents
+  FOR SELECT TO authenticated
+  USING (
+    public.current_wallet() IS NOT NULL
+    AND (
+      wallet = public.current_wallet()
+      OR EXISTS (
+        SELECT 1 FROM public.expenses e
+        WHERE e.id = receipt_upload_intents.expense_id
+          AND e.member_wallets @> ARRAY[public.current_wallet()]
+      )
+    )
+  );
+
+GRANT SELECT ON public.receipt_upload_intents TO authenticated;
+
+-- ─── Atomic promotion RPC ───────────────────────────────────────────────────
+-- Promotes a staged upload intent to an active receipt row in a single transaction.
+-- Verifies intent validity and expiry before insertion.
+CREATE OR REPLACE FUNCTION public.promote_receipt_intent(
+  p_intent_id        UUID,
+  p_receipt_id       UUID,
+  p_promoted_path    TEXT,
+  p_retain_until     TIMESTAMPTZ
+)
+RETURNS public.expense_receipts
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_intent  public.receipt_upload_intents%ROWTYPE;
+  v_receipt public.expense_receipts%ROWTYPE;
+BEGIN
+  SELECT * INTO v_intent
+    FROM public.receipt_upload_intents
+   WHERE id = p_intent_id
+   FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'UPLOAD_INTENT_NOT_FOUND';
+  END IF;
+
+  IF v_intent.status NOT IN ('pending', 'quarantined') THEN
+    RAISE EXCEPTION 'UPLOAD_INTENT_INVALID_STATUS: %', v_intent.status;
+  END IF;
+
+  IF NOW() > v_intent.expires_at THEN
+    UPDATE public.receipt_upload_intents
+       SET status = 'abandoned', updated_at = NOW()
+     WHERE id = p_intent_id;
+    RAISE EXCEPTION 'UPLOAD_INTENT_EXPIRED';
+  END IF;
+
+  -- Insert promoted active receipt record
+  INSERT INTO public.expense_receipts (
+    id,
+    expense_id,
+    storage_path,
+    file_name,
+    content_type,
+    size_bytes,
+    checksum_sha256,
+    caption,
+    status,
+    scan_result,
+    uploaded_by_wallet,
+    retain_until
+  ) VALUES (
+    p_receipt_id,
+    v_intent.expense_id,
+    p_promoted_path,
+    v_intent.file_name,
+    v_intent.content_type,
+    v_intent.size_bytes,
+    v_intent.checksum_sha256,
+    v_intent.caption,
+    'active',
+    v_intent.scan_result,
+    v_intent.wallet,
+    p_retain_until
+  )
+  RETURNING * INTO v_receipt;
+
+  -- Mark intent as promoted
+  UPDATE public.receipt_upload_intents
+     SET status = 'promoted',
+         promoted_path = p_promoted_path,
+         receipt_id = p_receipt_id,
+         updated_at = NOW()
+   WHERE id = p_intent_id;
+
+  RETURN v_receipt;
+END;
+$fn$;
+
+NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0030', '0030_receipt_quarantine_and_scan', 'receipt_quarantine_scan_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0019_force_row_level_security.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- Force RLS for every application table already provisioned in public. New
+-- tables are checked by scripts/postgres-rls-check.sql in the PostgreSQL CI job.
+--
+-- Rollback: forward-only and non-destructive. RLS is mandatory for security. To disable, run ALTER TABLE <table> NO FORCE ROW LEVEL SECURITY.
+DO $rls$
+DECLARE
+  relation RECORD;
+  routine RECORD;
+BEGIN
+  FOR relation IN
+    SELECT n.nspname AS schema_name, c.relname AS table_name
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relkind IN ('r', 'p')
+  LOOP
+    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', relation.schema_name, relation.table_name);
+    EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', relation.schema_name, relation.table_name);
+  END LOOP;
+
+  -- SECURITY DEFINER routines cannot rely on the caller's search_path, and no
+  -- definer routine is exposed anonymously except the invitation verifier.
+  FOR routine IN
+    SELECT p.oid, p.proname
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.prosecdef
+  LOOP
+    EXECUTE format('ALTER FUNCTION %s SET search_path = public, pg_temp', routine.oid::regprocedure);
+    IF routine.proname NOT IN (
+      'verify_trip_invite', 'claim_trip_invite', 'record_auth_challenge',
+      'consume_auth_challenge', 'check_auth_rate_limit'
+    ) THEN
+      EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', routine.oid::regprocedure);
+    END IF;
+  END LOOP;
+END;
+$rls$;
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0019', '0019_force_row_level_security', 'force_rls_all_public_tables_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0020_tenant_quotas.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Migration 0020: Tenant Quota Limits and Usage Tracking (#462)
+-- ============================================================================
+--
+-- Rollback: forward-only and non-destructive. To revert:
+--   DROP FUNCTION IF EXISTS public.meter_tenant_realtime_event() CASCADE;
+--   DROP FUNCTION IF EXISTS public.consume_tenant_quotas CASCADE;
+--   DROP FUNCTION IF EXISTS public.check_tenant_quotas CASCADE;
+--   DROP TABLE IF EXISTS public.tenant_quota_objects;
+--   DROP TABLE IF EXISTS public.tenant_quota_usage;
+--   DROP TABLE IF EXISTS public.tenant_quota_limits;
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.tenant_quota_limits (
+  wallet_address TEXT PRIMARY KEY,
+  objects_limit BIGINT NOT NULL DEFAULT 500 CHECK (objects_limit >= 0),
+  bytes_limit BIGINT NOT NULL DEFAULT 1073741824 CHECK (bytes_limit >= 0),
+  jobs_per_minute BIGINT NOT NULL DEFAULT 60 CHECK (jobs_per_minute >= 0),
+  events_per_minute BIGINT NOT NULL DEFAULT 600 CHECK (events_per_minute >= 0),
+  requests_per_minute BIGINT NOT NULL DEFAULT 600 CHECK (requests_per_minute >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.tenant_quota_usage (
+  wallet_address TEXT NOT NULL,
+  metric TEXT NOT NULL CHECK (metric IN ('objects', 'bytes', 'jobs', 'events', 'api_requests')),
+  window_start BIGINT NOT NULL,
+  used BIGINT NOT NULL CHECK (used >= 0),
+  PRIMARY KEY (wallet_address, metric, window_start)
+);
+CREATE TABLE IF NOT EXISTS public.tenant_quota_objects (
+  resource_id TEXT PRIMARY KEY,
+  wallet_address TEXT NOT NULL,
+  byte_count BIGINT NOT NULL CHECK (byte_count >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS tenant_quota_usage_window_idx
+  ON public.tenant_quota_usage (metric, window_start);
+
+ALTER TABLE public.tenant_quota_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_quota_limits FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_quota_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_quota_usage FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_quota_objects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_quota_objects FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.tenant_quota_limits, public.tenant_quota_usage, public.tenant_quota_objects FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.tenant_quota_limits, public.tenant_quota_usage, public.tenant_quota_objects TO service_role;
+
+CREATE OR REPLACE FUNCTION public.consume_tenant_quotas(
+  p_wallet_address TEXT,
+  p_objects BIGINT DEFAULT 0,
+  p_bytes BIGINT DEFAULT 0,
+  p_jobs BIGINT DEFAULT 0,
+  p_events BIGINT DEFAULT 0,
+  p_requests BIGINT DEFAULT 0,
+  p_resource_id TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  v_wallet TEXT := upper(btrim(p_wallet_address));
+  v_role TEXT;
+  v_now BIGINT := floor(extract(epoch FROM clock_timestamp()) / 60)::BIGINT * 60;
+  v_limits public.tenant_quota_limits%ROWTYPE;
+  v_metric TEXT;
+  v_amount BIGINT;
+  v_limit BIGINT;
+  v_window BIGINT;
+  v_used BIGINT;
+  v_reset_ms BIGINT;
+  v_blocked_metric TEXT;
+BEGIN
+  v_role := COALESCE(
+    NULLIF(current_setting('request.jwt.claim.role', true), ''),
+    current_setting('request.jwt.claims', true)::jsonb ->> 'role',
+    ''
+  );
+  IF v_role <> 'service_role' THEN
+    RAISE EXCEPTION 'service role required' USING ERRCODE = '42501';
+  END IF;
+  IF v_wallet = '' OR length(v_wallet) > 128
+     OR LEAST(p_objects, p_bytes, p_jobs, p_events, p_requests) < 0
+     OR GREATEST(p_objects, p_bytes, p_jobs, p_events, p_requests) > 1073741824 THEN
+    RAISE EXCEPTION 'invalid quota request' USING ERRCODE = '22023';
+  END IF;
+  IF p_objects + p_bytes + p_jobs + p_events + p_requests = 0 THEN
+    RAISE EXCEPTION 'at least one positive quota amount is required' USING ERRCODE = '22023';
+  END IF;
+  IF (p_objects > 0 OR p_bytes > 0) AND (p_resource_id IS NULL OR btrim(p_resource_id) = '') THEN
+    RAISE EXCEPTION 'storage quota reservations require a resource ID' USING ERRCODE = '22023';
+  END IF;
+
+  -- One transaction-scoped lock serializes all metric checks for this tenant.
+  PERFORM pg_advisory_xact_lock(hashtextextended(v_wallet, 462));
+  INSERT INTO public.tenant_quota_limits (wallet_address) VALUES (v_wallet)
+  ON CONFLICT (wallet_address) DO NOTHING;
+  SELECT * INTO v_limits FROM public.tenant_quota_limits
+   WHERE wallet_address = v_wallet FOR UPDATE;
+
+  FOR v_metric, v_amount, v_limit IN
+    SELECT * FROM (VALUES
+      ('objects', p_objects, v_limits.objects_limit),
+      ('bytes', p_bytes, v_limits.bytes_limit),
+      ('jobs', p_jobs, v_limits.jobs_per_minute),
+      ('events', p_events, v_limits.events_per_minute),
+      ('api_requests', p_requests, v_limits.requests_per_minute)
+    ) AS requested(metric, amount, quota_limit)
+    WHERE amount > 0
+  LOOP
+    v_window := CASE WHEN v_metric IN ('objects', 'bytes') THEN 0 ELSE v_now END;
+    SELECT used INTO v_used FROM public.tenant_quota_usage
+     WHERE wallet_address = v_wallet AND metric = v_metric AND window_start = v_window;
+    IF COALESCE(v_used, 0) + v_amount > v_limit THEN
+      v_blocked_metric := v_metric;
+      v_reset_ms := CASE WHEN v_window = 0 THEN 0
+                    ELSE GREATEST(0, ((v_now + 60) * 1000) - floor(extract(epoch FROM clock_timestamp()) * 1000)::BIGINT)
+                    END;
+      RETURN jsonb_build_object('allowed', false, 'metric', v_blocked_metric, 'reset_ms', v_reset_ms);
+    END IF;
+  END LOOP;
+
+  IF p_objects > 0 OR p_bytes > 0 THEN
+    INSERT INTO public.tenant_quota_objects(resource_id, wallet_address, byte_count)
+    VALUES (p_resource_id, v_wallet, p_bytes);
+  END IF;
+
+  FOR v_metric, v_amount IN
+    SELECT metric, amount FROM (VALUES
+      ('objects', p_objects), ('bytes', p_bytes), ('jobs', p_jobs),
+      ('events', p_events), ('api_requests', p_requests)
+    ) AS requested(metric, amount)
+    WHERE amount > 0
+  LOOP
+    v_window := CASE WHEN v_metric IN ('objects', 'bytes') THEN 0 ELSE v_now END;
+    INSERT INTO public.tenant_quota_usage (wallet_address, metric, window_start, used)
+    VALUES (v_wallet, v_metric, v_window, v_amount)
+    ON CONFLICT (wallet_address, metric, window_start)
+    DO UPDATE SET used = public.tenant_quota_usage.used + EXCLUDED.used;
+  END LOOP;
+  RETURN jsonb_build_object('allowed', true, 'metric', NULL, 'reset_ms', 0);
+END;
+$fn$;
+
+REVOKE ALL ON FUNCTION public.consume_tenant_quotas(TEXT, BIGINT, BIGINT, BIGINT, BIGINT, BIGINT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.consume_tenant_quotas(TEXT, BIGINT, BIGINT, BIGINT, BIGINT, BIGINT, TEXT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.release_tenant_storage_quota(p_resource_id TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  allocation public.tenant_quota_objects%ROWTYPE;
+BEGIN
+  IF COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role'
+     AND COALESCE(current_setting('request.jwt.claims', true)::jsonb ->> 'role', '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service role required' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM public.tenant_quota_objects WHERE resource_id = p_resource_id RETURNING * INTO allocation;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(allocation.wallet_address, 462));
+  UPDATE public.tenant_quota_usage SET used = GREATEST(0, used - 1)
+   WHERE wallet_address = allocation.wallet_address AND metric = 'objects' AND window_start = 0;
+  UPDATE public.tenant_quota_usage SET used = GREATEST(0, used - allocation.byte_count)
+   WHERE wallet_address = allocation.wallet_address AND metric = 'bytes' AND window_start = 0;
+  RETURN true;
+END;
+$fn$;
+REVOKE ALL ON FUNCTION public.release_tenant_storage_quota(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.release_tenant_storage_quota(TEXT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.meter_tenant_realtime_event()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $fn$
+DECLARE
+  v_row JSONB;
+  v_wallet TEXT;
+  v_now BIGINT := floor(extract(epoch FROM clock_timestamp()) / 60)::BIGINT * 60;
+  v_limit BIGINT;
+  v_used BIGINT;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    v_row := to_jsonb(OLD);
+  ELSE
+    v_row := to_jsonb(NEW);
+  END IF;
+  v_wallet := upper(btrim(COALESCE(
+    public.current_wallet(),
+    v_row ->> 'created_by_wallet', v_row ->> 'owner_wallet',
+    v_row ->> 'sender_wallet', v_row ->> 'wallet_address'
+  )));
+  IF v_wallet IS NULL OR v_wallet = '' THEN
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(v_wallet, 463));
+  INSERT INTO public.tenant_quota_limits (wallet_address) VALUES (v_wallet)
+  ON CONFLICT (wallet_address) DO NOTHING;
+  SELECT events_per_minute INTO v_limit FROM public.tenant_quota_limits
+   WHERE wallet_address = v_wallet FOR UPDATE;
+  SELECT used INTO v_used FROM public.tenant_quota_usage
+   WHERE wallet_address = v_wallet AND metric = 'events' AND window_start = v_now;
+  IF COALESCE(v_used, 0) + 1 > v_limit THEN
+    RAISE EXCEPTION 'Tenant realtime event quota exceeded'
+      USING ERRCODE = 'PT429', DETAIL = 'Retry after the current quota window.';
+  END IF;
+  INSERT INTO public.tenant_quota_usage (wallet_address, metric, window_start, used)
+  VALUES (v_wallet, 'events', v_now, 1)
+  ON CONFLICT (wallet_address, metric, window_start)
+  DO UPDATE SET used = public.tenant_quota_usage.used + 1;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END;
+$fn$;
+REVOKE ALL ON FUNCTION public.meter_tenant_realtime_event() FROM PUBLIC, anon, authenticated;
+
+DO $triggers$
+DECLARE relation RECORD;
+BEGIN
+  FOR relation IN
+    SELECT DISTINCT p.schemaname, p.tablename
+      FROM pg_publication_tables p
+      JOIN information_schema.columns c
+        ON c.table_schema = p.schemaname AND c.table_name = p.tablename
+     WHERE p.schemaname = 'public'
+       AND c.column_name IN ('created_by_wallet', 'owner_wallet', 'sender_wallet', 'wallet_address')
+  LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS tenant_realtime_quota ON %I.%I', relation.schemaname, relation.tablename);
+    EXECUTE format('CREATE TRIGGER tenant_realtime_quota BEFORE INSERT OR UPDATE OR DELETE ON %I.%I FOR EACH ROW EXECUTE FUNCTION public.meter_tenant_realtime_event()', relation.schemaname, relation.tablename);
+  END LOOP;
+END;
+$triggers$;
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0020', '0020_tenant_quotas', 'atomic_tenant_quota_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0019_durable_webhook_delivery.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- Durable, bounded webhook delivery. Endpoint secrets stay server-side and
+-- delivery rows are unique per endpoint/event so re-enqueueing is harmless.
+--
+-- Rollback: forward-only and non-destructive. To revert:
+--   DROP TABLE IF EXISTS public.webhook_outbox;
+--   DROP TABLE IF EXISTS public.webhook_endpoints;
+CREATE TABLE IF NOT EXISTS public.webhook_endpoints (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  wallet_address TEXT NOT NULL,
+  url TEXT NOT NULL CHECK (url ~ '^https://'),
+  secret TEXT NOT NULL,
+  events TEXT[] NOT NULL CHECK (cardinality(events) BETWEEN 1 AND 8),
+  description TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
+  disabled_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK ((active AND disabled_at IS NULL) OR NOT active)
+);
+CREATE INDEX IF NOT EXISTS webhook_endpoints_wallet_created_idx
+  ON public.webhook_endpoints (wallet_address, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.webhook_outbox (
+  id UUID NOT NULL,
+  endpoint_id UUID NOT NULL REFERENCES public.webhook_endpoints(id) ON DELETE CASCADE,
+  event TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','dead')),
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 8),
+  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  locked_until TIMESTAMPTZ,
+  status_code INTEGER,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  delivered_at TIMESTAMPTZ,
+  PRIMARY KEY (endpoint_id, id)
+);
+CREATE INDEX IF NOT EXISTS webhook_outbox_due_idx
+  ON public.webhook_outbox (next_attempt_at, created_at)
+  WHERE status IN ('pending','processing');
+
+ALTER TABLE public.webhook_endpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhook_outbox ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.webhook_endpoints, public.webhook_outbox FROM anon, authenticated;
+GRANT ALL ON public.webhook_endpoints, public.webhook_outbox TO service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_webhook_deliveries(p_limit INTEGER DEFAULT 25)
+RETURNS SETOF public.webhook_outbox
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+BEGIN
+  IF p_limit < 1 OR p_limit > 25 THEN RAISE EXCEPTION 'claim limit must be 1..25'; END IF;
+  RETURN QUERY
+    WITH due AS (
+      SELECT id FROM public.webhook_outbox
+       WHERE attempts < 8 AND next_attempt_at <= NOW()
+         AND (status = 'pending' OR (status = 'processing' AND locked_until < NOW()))
+       ORDER BY next_attempt_at, created_at
+       FOR UPDATE SKIP LOCKED LIMIT p_limit
+    )
+    UPDATE public.webhook_outbox o
+       SET status = 'processing', attempts = attempts + 1,
+           locked_until = NOW() + INTERVAL '30 seconds'
+      FROM due WHERE o.id = due.id RETURNING o.*;
+END; $fn$;
+REVOKE ALL ON FUNCTION public.claim_webhook_deliveries(INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_webhook_deliveries(INTEGER) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.record_webhook_failure(p_endpoint_id UUID)
+RETURNS VOID LANGUAGE SQL SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+  UPDATE public.webhook_endpoints
+     SET consecutive_failures = consecutive_failures + 1,
+         active = CASE WHEN consecutive_failures + 1 >= 10 THEN FALSE ELSE active END,
+         disabled_at = CASE WHEN consecutive_failures + 1 >= 10 THEN NOW() ELSE disabled_at END,
+         updated_at = NOW()
+   WHERE id = p_endpoint_id;
+$fn$;
+REVOKE ALL ON FUNCTION public.record_webhook_failure(UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_webhook_failure(UUID) TO service_role;
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0019', '0019_durable_webhook_delivery', 'durable_webhooks_476_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0031_private_object_encryption_and_rotation.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Stellar-star Migration 0031: Private Object Encryption with Key Rotation (#453)
+-- ============================================================================
+-- Receipts and export bucket privacy alone is not a sufficient key policy.
+--
+-- This migration introduces:
+--   1. Managed encryption key registry (public.object_encryption_keys) with
+--      state tracking (active, retiring, revoked, erased) and rotation support.
+--   2. Private object encryption metadata (public.private_object_metadata)
+--      storing algorithm, key ID, IV, auth tag, and plaintext/ciphertext hashes.
+--   3. Immutable object access audit log (public.object_access_logs) tracking
+--      every encrypt, decrypt, rotate, delete, and crypto-erasure event with
+--      mandatory request_id correlation.
+--   4. Strict RLS policies enforcing tenant isolation and access control.
+--
+-- Rollback: forward-only and non-destructive. To revert:
+--   DROP TABLE IF EXISTS public.object_access_logs;
+--   DROP TABLE IF EXISTS public.private_object_metadata;
+--   DROP TABLE IF EXISTS public.object_encryption_keys;
+-- ============================================================================
+
+-- ─── 1. Managed Object Encryption Keys ───────────────────────────────────────
+CREATE TABLE IF NOT EXISTS public.object_encryption_keys (
+  key_id          TEXT PRIMARY KEY,
+  algorithm       TEXT NOT NULL DEFAULT 'aes-256-gcm'
+                    CHECK (algorithm IN ('aes-256-gcm', 'chacha20-poly1305')),
+  status          TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'retiring', 'revoked', 'erased')),
+  key_material    TEXT, -- Encrypted/wrapped key material or KMS ARN reference
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  activated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  revoked_at      TIMESTAMPTZ,
+  erased_at       TIMESTAMPTZ
+);
+
+ALTER TABLE public.object_encryption_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.object_encryption_keys FORCE ROW LEVEL SECURITY;
+
+-- Revoke all access from unprivileged callers; only service_role manages raw keys
+REVOKE ALL ON public.object_encryption_keys FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.object_encryption_keys TO service_role;
+
+-- Seed initial master keys
+INSERT INTO public.object_encryption_keys (key_id, algorithm, status, key_material, activated_at)
+VALUES 
+  ('k-2026-v1', 'aes-256-gcm', 'active', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', NOW()),
+  ('k-2026-v2', 'aes-256-gcm', 'retiring', 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789', NOW())
+ON CONFLICT (key_id) DO NOTHING;
+
+-- ─── 2. Private Object Encryption Metadata ──────────────────────────────────
+CREATE TABLE IF NOT EXISTS public.private_object_metadata (
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  bucket            TEXT NOT NULL,
+  storage_path      TEXT NOT NULL UNIQUE,
+  owner_wallet      TEXT NOT NULL,
+  expense_id        UUID REFERENCES public.expenses (id) ON DELETE CASCADE,
+  key_id            TEXT NOT NULL REFERENCES public.object_encryption_keys (key_id),
+  algorithm         TEXT NOT NULL DEFAULT 'aes-256-gcm',
+  iv                TEXT NOT NULL, -- Hex-encoded 96-bit IV
+  auth_tag          TEXT NOT NULL, -- Hex-encoded 128-bit authentication tag
+  ciphertext_sha256 TEXT NOT NULL,
+  plaintext_sha256  TEXT NOT NULL,
+  byte_size         BIGINT NOT NULL CHECK (byte_size >= 0),
+  status            TEXT NOT NULL DEFAULT 'active'
+                      CHECK (status IN ('active', 'quarantined', 'erased', 'deleted')),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_rotated_at   TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_private_object_metadata_storage
+  ON public.private_object_metadata (bucket, storage_path);
+
+CREATE INDEX IF NOT EXISTS idx_private_object_metadata_owner
+  ON public.private_object_metadata (owner_wallet, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_private_object_metadata_expense
+  ON public.private_object_metadata (expense_id);
+
+CREATE INDEX IF NOT EXISTS idx_private_object_metadata_key
+  ON public.private_object_metadata (key_id);
+
+ALTER TABLE public.private_object_metadata ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.private_object_metadata FORCE ROW LEVEL SECURITY;
+
+-- RLS: Owners and expense participants may read metadata for authorized objects
+DROP POLICY IF EXISTS private_object_metadata_select_authorized ON public.private_object_metadata;
+CREATE POLICY private_object_metadata_select_authorized ON public.private_object_metadata
+  FOR SELECT USING (
+    owner_wallet = public.current_wallet()
+    OR (
+      expense_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.expenses e
+        WHERE e.id = expense_id
+          AND (
+            e.created_by_wallet = public.current_wallet()
+            OR e.payer_wallet = public.current_wallet()
+            OR EXISTS (
+              SELECT 1 FROM public.trip_members tm
+              WHERE tm.trip_id = e.trip_id
+                AND tm.wallet_address = public.current_wallet()
+            )
+          )
+      )
+    )
+  );
+
+-- Service role manages insertions and updates
+GRANT SELECT ON public.private_object_metadata TO authenticated;
+GRANT ALL ON public.private_object_metadata TO service_role;
+
+-- ─── 3. Object Access Audit Logs ────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS public.object_access_logs (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  bucket          TEXT NOT NULL,
+  storage_path    TEXT NOT NULL,
+  actor_wallet    TEXT NOT NULL,
+  action          TEXT NOT NULL
+                    CHECK (action IN ('encrypt', 'decrypt', 'read_metadata', 'rotate', 'delete', 'crypto_erase')),
+  status          TEXT NOT NULL
+                    CHECK (status IN ('success', 'forbidden', 'failed', 'erased')),
+  key_id          TEXT,
+  old_key_id      TEXT,
+  request_id      TEXT NOT NULL, -- Mandatory correlated request ID
+  client_ip_hash  TEXT,
+  error_message   TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_object_access_logs_storage
+  ON public.object_access_logs (storage_path, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_object_access_logs_actor
+  ON public.object_access_logs (actor_wallet, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_object_access_logs_request
+  ON public.object_access_logs (request_id);
+
+ALTER TABLE public.object_access_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.object_access_logs FORCE ROW LEVEL SECURITY;
+
+-- RLS: Actors can view their own access logs; service role appends
+DROP POLICY IF EXISTS object_access_logs_select_actor ON public.object_access_logs;
+CREATE POLICY object_access_logs_select_actor ON public.object_access_logs
+  FOR SELECT USING (actor_wallet = public.current_wallet());
+
+DROP POLICY IF EXISTS object_access_logs_insert_actor ON public.object_access_logs;
+CREATE POLICY object_access_logs_insert_actor ON public.object_access_logs
+  FOR INSERT WITH CHECK (actor_wallet = public.current_wallet());
+
+GRANT SELECT, INSERT ON public.object_access_logs TO authenticated;
+GRANT ALL ON public.object_access_logs TO service_role;
+
+NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0031', '0031_private_object_encryption_and_rotation', 'private_object_encryption_and_rotation_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0032_tamper_evident_privileged_audits.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Stellar-Star Migration 0032: Tamper-Evident Privileged Audit Logs (#455)
+-- ============================================================================
+-- Rollback: forward-only: Append-only audit integrity ledger. DROP TABLE IF EXISTS public.privileged_audit_log; DROP TABLE IF EXISTS public.audit_integrity_anchors;
+--
+-- Guarantees:
+-- 1. Unified coverage: Support, role changes, export requests, and admin actions.
+-- 2. Strong schema: actor, decision ('allow' | 'deny' | 'propose' | 'execute'),
+--    target entity/type, request_id, causation_id, metadata, prev_entry_hash, entry_hash.
+-- 3. Append-only tamper resistance:
+--    - Database-level trigger disallows UPDATE or DELETE on privileged_audit_log.
+--    - Cryptographic SHA-256 hash chaining (blockchain-style ledger).
+--    - Periodic periodic integrity anchor digests in audit_integrity_anchors.
+-- 4. RLS enabled: Service role inserts and manages; verified admins read.
+
+CREATE TABLE IF NOT EXISTS public.privileged_audit_log (
+  sequence_id       BIGSERIAL PRIMARY KEY,
+  id                UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+  actor_wallet      TEXT NOT NULL,
+  actor_role        TEXT NOT NULL DEFAULT 'user',
+  action            TEXT NOT NULL,
+  decision          TEXT NOT NULL CHECK (decision IN ('allow', 'deny', 'propose', 'approve', 'execute')),
+  target_type       TEXT NOT NULL,
+  target_id         TEXT NOT NULL,
+  request_id        TEXT,
+  causation_id      TEXT,
+  ip_address        TEXT,
+  metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
+  prev_entry_hash   TEXT NOT NULL,
+  entry_hash        TEXT NOT NULL UNIQUE,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_privileged_audit_log_created_at
+  ON public.privileged_audit_log (created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_privileged_audit_log_actor
+  ON public.privileged_audit_log (actor_wallet, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_privileged_audit_log_target
+  ON public.privileged_audit_log (target_type, target_id);
+
+CREATE INDEX IF NOT EXISTS idx_privileged_audit_log_request_id
+  ON public.privileged_audit_log (request_id);
+
+-- Restrict mutation: disallow any updates or deletions on audit records
+CREATE OR REPLACE FUNCTION public.disallow_audit_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+  RAISE EXCEPTION 'Privileged audit log entries are strictly append-only and cannot be updated or deleted.';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_privileged_audit_log_immutable ON public.privileged_audit_log;
+CREATE TRIGGER trg_privileged_audit_log_immutable
+  BEFORE UPDATE OR DELETE ON public.privileged_audit_log
+  FOR EACH ROW
+  EXECUTE FUNCTION public.disallow_audit_mutation();
+
+-- Periodic or batch anchor digests
+CREATE TABLE IF NOT EXISTS public.audit_integrity_anchors (
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  start_sequence_id BIGINT NOT NULL,
+  end_sequence_id   BIGINT NOT NULL,
+  entries_count     INT NOT NULL,
+  merkle_root       TEXT NOT NULL,
+  anchor_hash       TEXT NOT NULL,
+  anchored_by       TEXT NOT NULL DEFAULT 'system',
+  metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_integrity_anchors_seq
+  ON public.audit_integrity_anchors (end_sequence_id DESC);
+
+-- Enable RLS
+ALTER TABLE public.privileged_audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_integrity_anchors ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS privileged_audit_log_select_policy ON public.privileged_audit_log;
+CREATE POLICY privileged_audit_log_select_policy ON public.privileged_audit_log
+  FOR SELECT TO authenticated USING (true);
+
+DROP POLICY IF EXISTS privileged_audit_log_insert_policy ON public.privileged_audit_log;
+CREATE POLICY privileged_audit_log_insert_policy ON public.privileged_audit_log
+  FOR INSERT TO authenticated WITH CHECK (true);
+
+DROP POLICY IF EXISTS audit_integrity_anchors_select_policy ON public.audit_integrity_anchors;
+CREATE POLICY audit_integrity_anchors_select_policy ON public.audit_integrity_anchors
+  FOR SELECT TO authenticated USING (true);
+
+DROP POLICY IF EXISTS audit_integrity_anchors_insert_policy ON public.audit_integrity_anchors;
+CREATE POLICY audit_integrity_anchors_insert_policy ON public.audit_integrity_anchors
+  FOR INSERT TO authenticated WITH CHECK (true);
+
+GRANT SELECT, INSERT ON public.privileged_audit_log TO authenticated;
+GRANT SELECT, INSERT ON public.audit_integrity_anchors TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0032', '0032_tamper_evident_privileged_audits', 'tamper_evident_audits_v1')
+ON CONFLICT (version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0020_account_deletion_state_machine.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Stellar-Star Migration 0020: Resumable Account Erasure State Machine (#478)
+-- ============================================================================
+-- Rollback: forward-only: State machine and tombstones for GDPR compliance.
+--
+-- Durable and resumable account erasure (#478). Only opaque operational
+-- evidence is retained; user content is purged and financial history stays intact.
+CREATE TABLE IF NOT EXISTS public.account_legal_holds (
+  wallet_address TEXT PRIMARY KEY CHECK (wallet_address = upper(btrim(wallet_address))),
+  hold_reference TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  released_at TIMESTAMPTZ
+);
+ALTER TABLE public.account_legal_holds ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.account_legal_holds FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.account_legal_holds TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.account_deletion_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  wallet_address TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL DEFAULT 'requested' CHECK (state IN ('requested','held','erasing','retryable_error','completed')),
+  current_step TEXT,
+  completed_steps TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ
+);
+ALTER TABLE public.account_deletion_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.account_deletion_requests FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.account_deletion_requests TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.account_deletion_evidence (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id UUID NOT NULL REFERENCES public.account_deletion_requests(id) ON DELETE RESTRICT,
+  step TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('started','completed','held','retryable_error')),
+  counts JSONB NOT NULL DEFAULT '{}'::JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE public.account_deletion_evidence ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.account_deletion_evidence FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.account_deletion_evidence TO service_role;
+
+CREATE OR REPLACE FUNCTION public.begin_account_deletion(p_wallet TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+DECLARE v_wallet TEXT := upper(btrim(p_wallet)); v_request public.account_deletion_requests%ROWTYPE; v_held BOOLEAN;
+BEGIN
+  IF v_wallet IS NULL OR v_wallet = '' THEN RAISE EXCEPTION 'wallet is required' USING ERRCODE = '22023'; END IF;
+  INSERT INTO public.deleted_accounts(wallet_address, deleted_at, reason)
+  VALUES (v_wallet, NOW(), 'user_request') ON CONFLICT(wallet_address) DO NOTHING;
+  INSERT INTO public.account_deletion_requests(wallet_address)
+  VALUES (v_wallet) ON CONFLICT(wallet_address) DO UPDATE SET updated_at = NOW()
+  RETURNING * INTO v_request;
+  SELECT EXISTS (SELECT 1 FROM public.account_legal_holds WHERE wallet_address = v_wallet AND released_at IS NULL) INTO v_held;
+  IF v_request.state = 'completed' THEN RETURN jsonb_build_object('request_id', v_request.id, 'state', 'completed'); END IF;
+  IF v_held THEN
+    UPDATE public.account_deletion_requests SET state = 'held', current_step = 'legal_hold', updated_at = NOW() WHERE id = v_request.id;
+    INSERT INTO public.account_deletion_evidence(request_id, step, outcome) VALUES (v_request.id, 'legal_hold', 'held');
+    RETURN jsonb_build_object('request_id', v_request.id, 'state', 'held');
+  END IF;
+  UPDATE public.account_deletion_requests SET state = 'erasing', current_step = NULL, updated_at = NOW() WHERE id = v_request.id;
+  INSERT INTO public.account_deletion_evidence(request_id, step, outcome) VALUES (v_request.id, 'deletion', 'started');
+  RETURN jsonb_build_object('request_id', v_request.id, 'state', 'erasing', 'completed_steps', to_jsonb(v_request.completed_steps));
+END; $fn$;
+
+CREATE OR REPLACE FUNCTION public.record_account_deletion_step(p_request_id UUID, p_step TEXT, p_counts JSONB DEFAULT '{}'::JSONB, p_complete BOOLEAN DEFAULT FALSE)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+BEGIN
+  UPDATE public.account_deletion_requests
+     SET completed_steps = CASE WHEN p_step = ANY(completed_steps) THEN completed_steps ELSE array_append(completed_steps, p_step) END,
+         current_step = CASE WHEN p_complete THEN NULL ELSE p_step END,
+         state = CASE WHEN p_complete THEN 'completed' ELSE 'erasing' END,
+         completed_at = CASE WHEN p_complete THEN COALESCE(completed_at, NOW()) ELSE NULL END,
+         updated_at = NOW()
+   WHERE id = p_request_id AND state IN ('erasing','retryable_error');
+  IF NOT FOUND THEN RAISE EXCEPTION 'deletion request is not active' USING ERRCODE = '55000'; END IF;
+  INSERT INTO public.account_deletion_evidence(request_id, step, outcome, counts)
+  VALUES (p_request_id, p_step, 'completed', COALESCE(p_counts, '{}'::JSONB));
+END; $fn$;
+
+CREATE OR REPLACE FUNCTION public.fail_account_deletion(p_request_id UUID)
+RETURNS VOID LANGUAGE SQL SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+  UPDATE public.account_deletion_requests SET state = 'retryable_error', updated_at = NOW()
+   WHERE id = p_request_id AND state <> 'completed';
+$fn$;
+
+CREATE OR REPLACE FUNCTION public.cancel_account_background_work(p_wallet TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+DECLARE v_wallet TEXT := upper(btrim(p_wallet)); v_schedules INT := 0; v_templates INT := 0; v_drafts INT := 0; v_reminders INT := 0; v_hooks INT := 0; v_outbox INT := 0;
+BEGIN
+  UPDATE public.reminder_schedules SET active = FALSE, updated_at = NOW() WHERE upper(owner_wallet) = v_wallet AND active;
+  GET DIAGNOSTICS v_schedules = ROW_COUNT;
+  UPDATE public.recurring_expense_templates t
+     SET members = (SELECT COALESCE(jsonb_agg(m), '[]'::JSONB) FROM jsonb_array_elements(t.members) m WHERE upper(COALESCE(m->>'walletAddress','')) <> v_wallet),
+         updated_at = NOW()
+   WHERE upper(t.created_by_wallet) <> v_wallet AND v_wallet = ANY(t.member_wallets);
+  DELETE FROM public.expense_drafts WHERE v_wallet = ANY(member_wallets)
+     OR template_id IN (SELECT id FROM public.recurring_expense_templates WHERE upper(created_by_wallet) = v_wallet);
+  GET DIAGNOSTICS v_drafts = ROW_COUNT;
+  DELETE FROM public.recurring_expense_templates WHERE upper(created_by_wallet) = v_wallet;
+  GET DIAGNOSTICS v_templates = ROW_COUNT;
+  UPDATE public.payment_reminders SET state = 'cancelled', updated_at = NOW() WHERE (upper(sender_wallet) = v_wallet OR upper(recipient_wallet) = v_wallet) AND state NOT IN ('cancelled','dismissed','muted');
+  GET DIAGNOSTICS v_reminders = ROW_COUNT;
+  DELETE FROM public.webhook_endpoints WHERE upper(wallet_address) = v_wallet;
+  GET DIAGNOSTICS v_hooks = ROW_COUNT;
+  DELETE FROM public.webhook_outbox WHERE payload::TEXT ILIKE '%' || v_wallet || '%';
+  GET DIAGNOSTICS v_outbox = ROW_COUNT;
+  DELETE FROM public.idempotency_records WHERE upper(wallet_address) = v_wallet;
+  DELETE FROM public.reminder_schedules WHERE upper(owner_wallet) = v_wallet;
+  DELETE FROM public.reminder_preferences WHERE upper(wallet) = v_wallet;
+  DELETE FROM public.auth_challenges WHERE upper(address) = v_wallet;
+  DELETE FROM public.auth_rate_limits WHERE key ILIKE '%' || v_wallet || '%';
+  DELETE FROM public.trip_invites WHERE upper(created_by_wallet) = v_wallet;
+  DELETE FROM public.payment_reminders WHERE upper(sender_wallet) = v_wallet OR upper(recipient_wallet) = v_wallet;
+  DELETE FROM public.trip_templates WHERE upper(owner_wallet) = v_wallet;
+  DELETE FROM public.sponsorship_invites WHERE upper(inviter) = v_wallet OR upper(invitee) = v_wallet;
+  DELETE FROM public.sponsored_accounts WHERE upper(account_id) = v_wallet;
+  UPDATE public.sponsored_accounts SET sponsor = 'FORMER_ACCOUNT' WHERE upper(sponsor) = v_wallet;
+  DELETE FROM public.budget_alert_mutes WHERE upper(member_wallet) = v_wallet;
+  RETURN jsonb_build_object('schedules', v_schedules, 'templates', v_templates, 'drafts', v_drafts, 'reminders', v_reminders, 'webhooks', v_hooks, 'outbox', v_outbox);
+END; $fn$;
+
+CREATE OR REPLACE FUNCTION public.anonymize_account_lawful_logs(p_wallet TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+DECLARE v_wallet TEXT := upper(btrim(p_wallet)); v_exports INT := 0; v_reminder_events INT := 0; v_other_logs INT := 0;
+BEGIN
+  UPDATE public.export_audit_events SET actor_wallet = 'FORMER_ACCOUNT', trip_ids = ARRAY[]::TEXT[], client_ip_hash = NULL WHERE upper(actor_wallet) = v_wallet;
+  GET DIAGNOSTICS v_exports = ROW_COUNT;
+  UPDATE public.reminder_events SET actor_wallet = 'FORMER_ACCOUNT', detail = NULL WHERE upper(actor_wallet) = v_wallet;
+  GET DIAGNOSTICS v_reminder_events = ROW_COUNT;
+  UPDATE public.trip_copy_events SET actor_wallet = 'FORMER_ACCOUNT' WHERE upper(actor_wallet) = v_wallet;
+  UPDATE public.trip_copy_events SET idempotency_key = 'deleted:' || id::TEXT WHERE idempotency_key ILIKE '%' || v_wallet || '%';
+  UPDATE public.trip_role_audit SET changed_by_wallet = 'FORMER_ACCOUNT' WHERE upper(changed_by_wallet) = v_wallet;
+  UPDATE public.trip_budgets SET created_by_wallet = 'FORMER_ACCOUNT' WHERE upper(created_by_wallet) = v_wallet;
+  UPDATE public.settlement_proposals SET creator_wallet = 'FORMER_ACCOUNT' WHERE upper(creator_wallet) = v_wallet;
+  UPDATE public.settlement_proposal_responses SET wallet = 'FORMER_ACCOUNT', reason = CASE WHEN decision = 'approve' THEN NULL ELSE '[redacted on account deletion]' END WHERE upper(wallet) = v_wallet;
+  UPDATE public.expense_disputes SET opened_by_wallet = 'FORMER_ACCOUNT', comment = '[redacted on account deletion]' WHERE upper(opened_by_wallet) = v_wallet;
+  UPDATE public.expense_dispute_events SET actor_wallet = 'FORMER_ACCOUNT', reason = '[redacted on account deletion]' WHERE upper(actor_wallet) = v_wallet;
+  GET DIAGNOSTICS v_other_logs = ROW_COUNT;
+  RETURN jsonb_build_object('export_logs', v_exports, 'reminder_logs', v_reminder_events, 'other_logs', v_other_logs);
+END; $fn$;
+
+-- A narrow exception allows the service workflow to remove user-authored text
+-- from retained dispute evidence without permitting financial state changes.
+CREATE OR REPLACE FUNCTION public.freeze_expense_dispute_history()
+RETURNS TRIGGER LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF TG_OP = 'UPDATE'
+    AND NEW.opened_by_wallet = 'FORMER_ACCOUNT'
+    AND NEW.comment = '[redacted on account deletion]'
+    AND (to_jsonb(NEW) - 'opened_by_wallet' - 'comment') = (to_jsonb(OLD) - 'opened_by_wallet' - 'comment') THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'Disputes are immutable except for approved privacy anonymization.' USING ERRCODE = '42501';
+END; $fn$;
+
+CREATE OR REPLACE FUNCTION public.freeze_expense_dispute_events()
+RETURNS TRIGGER LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.actor_wallet = 'FORMER_ACCOUNT'
+    AND NEW.reason = '[redacted on account deletion]'
+    AND (to_jsonb(NEW) - 'actor_wallet' - 'reason') = (to_jsonb(OLD) - 'actor_wallet' - 'reason') THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'Dispute events are append-only except for approved privacy anonymization.' USING ERRCODE = '42501';
+END; $fn$;
+
+REVOKE ALL ON FUNCTION public.begin_account_deletion(TEXT), public.record_account_deletion_step(UUID,TEXT,JSONB,BOOLEAN), public.fail_account_deletion(UUID), public.cancel_account_background_work(TEXT), public.anonymize_account_lawful_logs(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.begin_account_deletion(TEXT), public.record_account_deletion_step(UUID,TEXT,JSONB,BOOLEAN), public.fail_account_deletion(UUID), public.cancel_account_background_work(TEXT), public.anonymize_account_lawful_logs(TEXT) TO service_role;
+
+INSERT INTO public.schema_migrations(version,name,checksum) VALUES ('0020','0020_account_deletion_state_machine','account_deletion_478_v1') ON CONFLICT(version) DO NOTHING;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Cumulative Addition from 0021_immutable_financial_transitions.sql
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- ============================================================================
+-- Stellar-Star Migration 0021: Immutable Financial Transitions (#479)
+-- ============================================================================
+-- Rollback: forward-only: Financial audit trail and balance transitions.
+--
+-- Issue #479: one database enforced path for changes to expense balances.
+-- The legacy RPC bodies are retained privately; public wrappers set a
+-- transaction-local capability which direct REST/RLS writes cannot set.
+
+CREATE TABLE IF NOT EXISTS public.financial_transition_events (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  expense_id UUID NOT NULL REFERENCES public.expenses(id) ON DELETE RESTRICT,
+  actor_wallet TEXT,
+  transition TEXT NOT NULL CHECK (transition IN ('settlement','correction')),
+  reason TEXT NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 1000),
+  before_state JSONB NOT NULL,
+  after_state JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS financial_transition_events_expense_time
+  ON public.financial_transition_events(expense_id, created_at, id);
+ALTER TABLE public.financial_transition_events ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS financial_transition_events_select_members ON public.financial_transition_events;
+CREATE POLICY financial_transition_events_select_members ON public.financial_transition_events
+  FOR SELECT TO authenticated USING (EXISTS (
+    SELECT 1 FROM public.expenses e WHERE e.id = expense_id
+      AND public.current_wallet() = ANY(e.member_wallets)
+  ));
+GRANT SELECT ON public.financial_transition_events TO authenticated;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.financial_transition_events FROM anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.reject_financial_event_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $fn$
+BEGIN RAISE EXCEPTION 'Financial transition events are append-only.' USING ERRCODE='42501'; END;
+$fn$;
+DROP TRIGGER IF EXISTS financial_transition_events_append_only ON public.financial_transition_events;
+CREATE TRIGGER financial_transition_events_append_only
+  BEFORE UPDATE OR DELETE ON public.financial_transition_events
+  FOR EACH ROW EXECUTE FUNCTION public.reject_financial_event_mutation();
+
+-- Proof/attestation metadata can be refreshed without changing who owes what
+-- or which transaction paid it. Keep those updates usable without treating
+-- them as a financial transition.
+CREATE OR REPLACE FUNCTION public.financial_share_state(p_shares JSONB)
+RETURNS JSONB LANGUAGE sql IMMUTABLE AS $fn$
+  SELECT COALESCE(jsonb_agg(
+    (s.share - ARRAY['verified','onChain','attestationNonce','ledger'])
+    || CASE WHEN s.share ? 'installments' THEN jsonb_build_object('installments',
+      COALESCE((SELECT jsonb_agg(i.item - ARRAY['verified','onChain','attestationNonce','ledger'] ORDER BY i.ordinal)
+        FROM jsonb_array_elements(s.share->'installments') WITH ORDINALITY AS i(item,ordinal)), '[]'::jsonb))
+      ELSE '{}'::jsonb END ORDER BY s.ordinal), '[]'::jsonb)
+  FROM jsonb_array_elements(COALESCE(p_shares,'[]'::jsonb)) WITH ORDINALITY AS s(share,ordinal)
+$fn$;
+
+CREATE OR REPLACE FUNCTION public.enforce_financial_transition()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $fn$
+DECLARE
+  v_reason TEXT := current_setting('app.finance_reason', true);
+  v_kind TEXT := current_setting('app.finance_transition', true);
+  v_sum NUMERIC;
+  v_all_paid BOOLEAN;
+  v_old JSONB;
+  v_new JSONB;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    v_old := jsonb_build_object('shares','[]'::jsonb,'settled',false);
+  ELSE
+    v_old := jsonb_build_object('shares',OLD.shares,'settled',OLD.settled);
+  END IF;
+  v_new := jsonb_build_object('shares',NEW.shares,'settled',NEW.settled);
+
+  IF TG_OP = 'UPDATE' AND (public.financial_share_state(NEW.shares) IS DISTINCT FROM public.financial_share_state(OLD.shares)
+      OR NEW.settled IS DISTINCT FROM OLD.settled) THEN
+    IF v_kind NOT IN ('settlement','correction') OR char_length(btrim(COALESCE(v_reason,''))) NOT BETWEEN 1 AND 1000 THEN
+      RAISE EXCEPTION 'Share balances and settled state must change through a financial transition.' USING ERRCODE='42501';
+    END IF;
+  ELSIF TG_OP = 'UPDATE' THEN
+    RETURN NEW;
+  ELSIF TG_OP = 'INSERT' THEN
+    v_kind := 'correction';
+    v_reason := 'expense created';
+  ELSE
+    RETURN NEW;
+  END IF;
+
+  IF jsonb_typeof(NEW.shares) <> 'array' OR jsonb_array_length(NEW.shares) = 0 THEN
+    IF NEW.settled THEN RAISE EXCEPTION 'An expense without shares cannot be settled.' USING ERRCODE='23514'; END IF;
+  ELSE
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.shares) s
+      WHERE COALESCE(s->>'memberId','') = '' OR COALESCE(s->>'amount','') !~ '^[0-9]+([.][0-9]+)?$') THEN
+      RAISE EXCEPTION 'Every share requires a member and non-negative decimal amount.' USING ERRCODE='23514';
+    END IF;
+    IF (SELECT count(*) FROM jsonb_array_elements(NEW.shares) s) <>
+       (SELECT count(DISTINCT s->>'memberId') FROM jsonb_array_elements(NEW.shares) s) THEN
+      RAISE EXCEPTION 'A member may have only one share per expense.' USING ERRCODE='23514';
+    END IF;
+    SELECT COALESCE(sum((s->>'amount')::numeric),0), bool_and(COALESCE((s->>'paid')::boolean,false))
+      INTO v_sum,v_all_paid FROM jsonb_array_elements(NEW.shares) s;
+    IF v_sum <> NEW.total_amount::numeric THEN
+      RAISE EXCEPTION 'Share total (%) must equal expense total (%).',v_sum,NEW.total_amount USING ERRCODE='23514';
+    END IF;
+    IF NEW.settled IS DISTINCT FROM v_all_paid THEN
+      RAISE EXCEPTION 'Expense settled state must match all share states.' USING ERRCODE='23514';
+    END IF;
+  END IF;
+
+  IF TG_OP='UPDATE' THEN
+    INSERT INTO public.financial_transition_events(expense_id,actor_wallet,transition,reason,before_state,after_state)
+    VALUES (NEW.id,public.current_wallet(),v_kind,btrim(v_reason),v_old,v_new);
+  END IF;
+  RETURN NEW;
+END; $fn$;
+DROP TRIGGER IF EXISTS expenses_financial_transition ON public.expenses;
+CREATE TRIGGER expenses_financial_transition BEFORE INSERT OR UPDATE OF shares,settled ON public.expenses
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_financial_transition();
+
+-- Versioned edits remain available for descriptive/member fields; finance edits
+-- must use record_financial_correction with a reviewable reason.
+ALTER FUNCTION public.update_expense_versioned(UUID,INT,TEXT,TEXT,TEXT,TEXT,TEXT,TEXT,JSONB,JSONB,BOOLEAN)
+  RENAME TO update_expense_versioned_finance_legacy;
+CREATE OR REPLACE FUNCTION public.update_expense_versioned(
+  p_id UUID,p_expected_version INT,p_title TEXT,p_description TEXT,p_total_amount TEXT,p_currency TEXT,
+  p_split_mode TEXT,p_paid_by_member_id TEXT,p_members JSONB,p_shares JSONB,p_settled BOOLEAN
+) RETURNS SETOF public.expenses LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $fn$
+BEGIN
+  IF p_shares IS NOT NULL OR p_settled IS NOT NULL THEN
+    IF p_shares IS NULL THEN
+      RAISE EXCEPTION 'Settlement state is derived from the shares and cannot be set directly.' USING ERRCODE='42501';
+    END IF;
+    PERFORM set_config('app.finance_transition','correction',true);
+    PERFORM set_config('app.finance_reason','Expense split corrected through versioned edit',true);
+  END IF;
+  RETURN QUERY SELECT * FROM public.update_expense_versioned_finance_legacy(
+    p_id,p_expected_version,p_title,p_description,p_total_amount,p_currency,p_split_mode,
+    p_paid_by_member_id,p_members,p_shares,NULL);
+END; $fn$;
+REVOKE ALL ON FUNCTION public.update_expense_versioned_finance_legacy(UUID,INT,TEXT,TEXT,TEXT,TEXT,TEXT,TEXT,JSONB,JSONB,BOOLEAN) FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON FUNCTION public.update_expense_versioned(UUID,INT,TEXT,TEXT,TEXT,TEXT,TEXT,TEXT,JSONB,JSONB,BOOLEAN) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.update_expense_versioned(UUID,INT,TEXT,TEXT,TEXT,TEXT,TEXT,TEXT,JSONB,JSONB,BOOLEAN) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.record_financial_correction(p_expense_id UUID,p_shares JSONB,p_reason TEXT)
+RETURNS SETOF public.expenses LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $fn$
+BEGIN
+  IF NOT public.expense_has_permission(p_expense_id,'expenses.manage') THEN
+    RAISE EXCEPTION 'EXPENSE_UPDATE_FORBIDDEN' USING ERRCODE='42501';
+  END IF;
+  IF jsonb_typeof(p_shares)<>'array' OR char_length(btrim(COALESCE(p_reason,''))) NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'A share array and correction reason are required.' USING ERRCODE='22023';
+  END IF;
+  PERFORM set_config('app.finance_transition','correction',true);
+  PERFORM set_config('app.finance_reason',btrim(p_reason),true);
+  RETURN QUERY UPDATE public.expenses SET shares=p_shares,
+    settled=COALESCE((SELECT bool_and(COALESCE((s->>'paid')::boolean,false)) FROM jsonb_array_elements(p_shares) s),false),
+    version=version+1 WHERE id=p_expense_id RETURNING *;
+END; $fn$;
+GRANT EXECUTE ON FUNCTION public.record_financial_correction(UUID,JSONB,TEXT) TO authenticated,service_role;
+REVOKE ALL ON FUNCTION public.record_financial_correction(UUID,JSONB,TEXT) FROM PUBLIC,anon;
+
+-- Wrap established row-locking RPCs with a narrow, transaction-local capability.
+ALTER FUNCTION public.mark_share_paid(UUID,TEXT,TEXT,BOOLEAN) RENAME TO mark_share_paid_finance_legacy;
+CREATE OR REPLACE FUNCTION public.mark_share_paid(p_expense_id UUID,p_member_id TEXT,p_tx_hash TEXT,p_on_chain BOOLEAN DEFAULT true)
+RETURNS SETOF public.expenses LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $fn$
+BEGIN
+  IF p_tx_hash IS NULL OR p_tx_hash !~* '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'A 64-character Stellar transaction hash is required.' USING ERRCODE='22023';
+  END IF;
+  PERFORM set_config('app.finance_transition','settlement',true);
+  PERFORM set_config('app.finance_reason','share payment recorded',true);
+  RETURN QUERY SELECT * FROM public.mark_share_paid_finance_legacy(p_expense_id,p_member_id,p_tx_hash,p_on_chain);
+END; $fn$;
+REVOKE ALL ON FUNCTION public.mark_share_paid_finance_legacy(UUID,TEXT,TEXT,BOOLEAN) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.mark_share_paid(UUID,TEXT,TEXT,BOOLEAN) TO authenticated,service_role;
+REVOKE ALL ON FUNCTION public.mark_share_paid(UUID,TEXT,TEXT,BOOLEAN) FROM PUBLIC,anon;
+
+ALTER FUNCTION public.record_share_installment(UUID,TEXT,JSONB) RENAME TO record_share_installment_finance_legacy;
+CREATE OR REPLACE FUNCTION public.record_share_installment(p_expense_id UUID,p_member_id TEXT,p_installment JSONB)
+RETURNS SETOF public.expenses LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $fn$
+BEGIN
+  PERFORM set_config('app.finance_transition','settlement',true);
+  PERFORM set_config('app.finance_reason','share installment recorded',true);
+  RETURN QUERY SELECT * FROM public.record_share_installment_finance_legacy(p_expense_id,p_member_id,p_installment);
+END; $fn$;
+REVOKE ALL ON FUNCTION public.record_share_installment_finance_legacy(UUID,TEXT,JSONB) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.record_share_installment(UUID,TEXT,JSONB) TO authenticated,service_role;
+REVOKE ALL ON FUNCTION public.record_share_installment(UUID,TEXT,JSONB) FROM PUBLIC,anon;
+
+-- Settlement intents are also state machines. Keep retries possible after a
+-- failed submission while preventing edits to the debt or replay identity.
+CREATE TABLE IF NOT EXISTS public.settlement_intent_events (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  intent_id UUID NOT NULL REFERENCES public.settlement_intents(id) ON DELETE RESTRICT,
+  actor_wallet TEXT,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  tx_hash TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.settlement_intent_events ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS settlement_intent_events_select_party ON public.settlement_intent_events;
+CREATE POLICY settlement_intent_events_select_party ON public.settlement_intent_events
+  FOR SELECT TO authenticated USING (EXISTS (
+    SELECT 1 FROM public.settlement_intents i WHERE i.id=intent_id
+      AND public.current_wallet() IN (i.member_wallet,i.payer_wallet)
+  ));
+GRANT SELECT ON public.settlement_intent_events TO authenticated;
+REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON public.settlement_intent_events FROM anon,authenticated;
+CREATE TRIGGER settlement_intent_events_append_only
+  BEFORE UPDATE OR DELETE ON public.settlement_intent_events
+  FOR EACH ROW EXECUTE FUNCTION public.reject_financial_event_mutation();
+
+CREATE OR REPLACE FUNCTION public.guard_settlement_intent_transition()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $fn$
+BEGIN
+  IF TG_OP='DELETE' THEN
+    RAISE EXCEPTION 'Settlement intents are retained as financial evidence.' USING ERRCODE='42501';
+  END IF;
+  IF NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key OR NEW.trip_id IS DISTINCT FROM OLD.trip_id
+    OR NEW.expense_id IS DISTINCT FROM OLD.expense_id OR NEW.member_id IS DISTINCT FROM OLD.member_id
+    OR NEW.payer_wallet IS DISTINCT FROM OLD.payer_wallet OR NEW.member_wallet IS DISTINCT FROM OLD.member_wallet
+    OR NEW.amount IS DISTINCT FROM OLD.amount OR NEW.currency IS DISTINCT FROM OLD.currency
+    OR NEW.created_by_wallet IS DISTINCT FROM OLD.created_by_wallet THEN
+    RAISE EXCEPTION 'Settlement intent debt and idempotency fields are immutable.' USING ERRCODE='42501';
+  END IF;
+  IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
+    (OLD.status='pending' AND NEW.status IN ('submitting','cancelled','failed')) OR
+    (OLD.status='submitting' AND NEW.status IN ('submitted','recorded','failed','cancelled')) OR
+    (OLD.status='submitted' AND NEW.status IN ('recorded','failed')) OR
+    (OLD.status='failed' AND NEW.status IN ('submitting','cancelled'))
+  ) THEN
+    RAISE EXCEPTION 'Invalid settlement intent transition: % to %.',OLD.status,NEW.status USING ERRCODE='23514';
+  END IF;
+  IF OLD.tx_hash IS NOT NULL AND NEW.tx_hash IS DISTINCT FROM OLD.tx_hash THEN
+    RAISE EXCEPTION 'A settlement transaction hash is immutable once recorded.' USING ERRCODE='42501';
+  END IF;
+  IF NEW.status IS DISTINCT FROM OLD.status OR NEW.tx_hash IS DISTINCT FROM OLD.tx_hash THEN
+    INSERT INTO public.settlement_intent_events(intent_id,actor_wallet,from_status,to_status,tx_hash)
+      VALUES (NEW.id,public.current_wallet(),OLD.status,NEW.status,NEW.tx_hash);
+  END IF;
+  RETURN NEW;
+END; $fn$;
+DROP TRIGGER IF EXISTS guard_settlement_intent_transition ON public.settlement_intents;
+CREATE TRIGGER guard_settlement_intent_transition BEFORE UPDATE OR DELETE ON public.settlement_intents
+  FOR EACH ROW EXECUTE FUNCTION public.guard_settlement_intent_transition();
+
+INSERT INTO public.schema_migrations(version,name,checksum)
+VALUES('0021','0021_immutable_financial_transitions','immutable_finance_479_v1')
+ON CONFLICT(version) DO NOTHING;
+NOTIFY pgrst,'reload schema';

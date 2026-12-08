@@ -60,7 +60,8 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
-    if (classifyApiError(err).isInternal) {
+    const classified = classifyApiError(err);
+    if (classified.isInternal && classified.code !== "INTERNAL_ERROR") {
       return toPublicErrorResponse(err, {
         requestId: request.headers.get("x-request-id"),
         fallbackMessage: "Failed to claim invitation.",

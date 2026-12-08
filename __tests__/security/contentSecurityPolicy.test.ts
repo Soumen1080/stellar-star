@@ -10,6 +10,7 @@ import {
   TRUSTED_IMG_ORIGINS,
 } from "@/lib/security/csp";
 import { POST as cspReportRoute, GET as cspGetRoute } from "@/app/api/csp/report/route";
+import { middleware } from "@/middleware";
 
 describe("Tightened Content Security Policy (#457)", () => {
   const rootDir = process.cwd();
@@ -106,6 +107,16 @@ describe("Tightened Content Security Policy (#457)", () => {
       expect(middlewareContent).toContain("buildContentSecurityPolicy");
       expect(middlewareContent).toContain("CSP_HEADER_NAME");
       expect(middlewareContent).toContain("CSP_NONCE_HEADER");
+    });
+
+    it("attaches CSP and nonce headers when requesting / with middleware enabled", async () => {
+      const req = new NextRequest("http://localhost:3000/");
+      const res = await middleware(req);
+      const nonce = res.headers.get(CSP_NONCE_HEADER);
+      const csp = res.headers.get(CSP_HEADER_NAME);
+
+      expect(nonce).toBeTruthy();
+      expect(csp).toContain(`'nonce-${nonce}'`);
     });
   });
 
