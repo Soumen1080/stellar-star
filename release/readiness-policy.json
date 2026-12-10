@@ -171,6 +171,26 @@
       }
     },
     {
+      "id": "DEP-03",
+      "domain": "dependencies",
+      "title": "Supply-chain SBOM, signed provenance, lock enforcement, and secret scan pass with zero critical findings",
+      "owner": "@security-lead",
+      "blocking": true,
+      "overridable": false,
+      "check": {
+        "type": "evidence",
+        "name": "supply-chain",
+        "maxAgeDays": 1,
+        "assertions": [
+          { "path": "data.passed", "op": "==", "value": true },
+          { "path": "data.lockfilesEnforced", "op": "==", "value": true },
+          { "path": "data.provenanceVerified", "op": "==", "value": true },
+          { "path": "data.secretFindingsCount", "op": "==", "value": 0 },
+          { "path": "data.criticalVulnerabilities", "op": "==", "value": 0 }
+        ]
+      }
+    },
+    {
       "id": "SLO-01",
       "domain": "slos",
       "title": "Availability SLO met over a 28-day window with error budget remaining",
@@ -213,6 +233,24 @@
         "name": "contracts",
         "maxAgeDays": 1,
         "assertions": [{ "path": "data.passed", "op": "==", "value": true }]
+      }
+    },
+    {
+      "id": "CON-03",
+      "domain": "contracts",
+      "title": "Soroban release governance verifies ABI/storage versions, multisig/timelock, and upgrade/revert simulation",
+      "owner": "@contracts-lead",
+      "blocking": true,
+      "overridable": false,
+      "check": {
+        "type": "evidence",
+        "name": "soroban-governance",
+        "maxAgeDays": 1,
+        "assertions": [
+          { "path": "data.passed", "op": "==", "value": true },
+          { "path": "data.upgradeRevertSimulated", "op": "==", "value": true },
+          { "path": "data.timelockSatisfied", "op": "==", "value": true }
+        ]
       }
     },
     {
