@@ -12,12 +12,14 @@
  *   npx tsx scripts/supply-chain.ts check [--out-dir release/out] [--evidence-out release/evidence/supply-chain.json] [--offline]
  */
 
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { makeEvidenceEnvelope, sha256 } from "../lib/release/scorecard";
 import {
   generateCycloneDxSbom,
+  generateEphemeralProvenanceKeyPair,
   generateSignedProvenance,
   scanDependencyAdvisories,
   scanRepositorySecrets,
@@ -118,10 +120,7 @@ function runNpmAuditJson(auditJsonPath?: string, offline = false): string | null
       const text = typeof stdout === "string" ? stdout : stdout.toString("utf8");
       if (text.trim().startsWith("{")) return text;
     }
-    return JSON.stringify({
-      metadata: { vulnerabilities: { critical: 0, high: 0, moderate: 0, low: 0, info: 0 } },
-      vulnerabilities: {},
-    });
+    throw new Error("npm audit failed without returning valid JSON output; refusing to assume zero vulnerabilities.");
   }
 }
 
@@ -140,7 +139,10 @@ function cmdSbom(args: string[]): number {
   return 0;
 }
 
-function cmdProvenance(args: string[]): number {
+function cmdProvenance(
+  args: string[],
+  signingKeys?: { privateKeyPem?: string; publicKeyPem?: string; keyId?: string },
+): number {
   const sbomPath = arg(args, "sbom") ?? "release/out/sbom.cdx.json";
   const out = arg(args, "out") ?? "release/out/provenance.intoto.json";
   const target = arg(args, "target") ?? "PUBLIC";
@@ -179,8 +181,9 @@ function cmdProvenance(args: string[]): number {
       : "local://stellar-star-supply-chain",
     invocationId: process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`,
     materials,
-    privateKeyPem: process.env.PROVENANCE_SIGNING_PRIVATE_KEY,
-    publicKeyPem: process.env.PROVENANCE_SIGNING_PUBLIC_KEY,
+    privateKeyPem: signingKeys?.privateKeyPem ?? process.env.PROVENANCE_SIGNING_PRIVATE_KEY,
+    publicKeyPem: signingKeys?.publicKeyPem ?? process.env.PROVENANCE_SIGNING_PUBLIC_KEY,
+    keyId: signingKeys?.keyId,
   });
 
   writeOut(out, JSON.stringify(envelope, null, 2) + "\n");
@@ -188,7 +191,7 @@ function cmdProvenance(args: string[]): number {
   return 0;
 }
 
-function cmdVerifyProvenance(args: string[]): number {
+function cmdVerifyProvenance(args: string[], trustedPublicKeyPem?: string): number {
   const file = arg(args, "file") ?? "release/out/provenance.intoto.json";
   const pubKeyPath = arg(args, "public-key");
   const raw = readOptionalRepoFile(file);
@@ -196,8 +199,14 @@ function cmdVerifyProvenance(args: string[]): number {
     console.error(`✗ Provenance file not found: ${file}`);
     return 1;
   }
+  const pubKey =
+    trustedPublicKeyPem ??
+    (pubKeyPath ? fs.readFileSync(path.resolve(ROOT, pubKeyPath), "utf8") : process.env.PROVENANCE_SIGNING_PUBLIC_KEY);
+  if (!pubKey) {
+    console.error("✗ Trusted public key required: pass --public-key <path> or set PROVENANCE_SIGNING_PUBLIC_KEY.");
+    return 1;
+  }
   const envelope = JSON.parse(raw) as SignedProvenanceEnvelope;
-  const pubKey = pubKeyPath ? fs.readFileSync(path.resolve(ROOT, pubKeyPath), "utf8") : undefined;
   const result = verifySignedProvenance(envelope, pubKey);
   if (!result.valid) {
     console.error(`✗ Provenance verification failed:`);
@@ -224,11 +233,23 @@ function runScans(args: string[]): {
     cargoLockRaw: readOptionalRepoFile("contract/Cargo.lock"),
   });
 
-  const npmAuditRaw = runNpmAuditJson(auditJsonPath, offline);
-  const depResult = scanDependencyAdvisories({
-    npmAuditJsonRaw: npmAuditRaw,
-    failOnHigh: true,
-  });
+  let depResult: ReturnType<typeof scanDependencyAdvisories>;
+  try {
+    const npmAuditRaw = runNpmAuditJson(auditJsonPath, offline);
+    depResult = scanDependencyAdvisories({
+      npmAuditJsonRaw: npmAuditRaw,
+      failOnHigh: true,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    depResult = {
+      passed: false,
+      counts: { critical: 0, high: 0, moderate: 0, low: 0, info: 0 },
+      blockingAdvisories: [],
+      advisories: [],
+      findings: [message],
+    };
+  }
 
   const secretResult = scanRepositorySecrets(listTrackedTextFiles());
 
@@ -256,15 +277,37 @@ function cmdScan(args: string[]): number {
   return passed ? 0 : 1;
 }
 
+function resolveTrustedKeyPair(args: string[]): {
+  privateKeyPem?: string;
+  publicKeyPem: string;
+  keyId?: string;
+} {
+  const pubKeyPath = arg(args, "public-key");
+  const envPriv = process.env.PROVENANCE_SIGNING_PRIVATE_KEY;
+  const envPub = pubKeyPath
+    ? fs.readFileSync(path.resolve(ROOT, pubKeyPath), "utf8")
+    : process.env.PROVENANCE_SIGNING_PUBLIC_KEY;
+
+  if (envPub) {
+    return { privateKeyPem: envPriv, publicKeyPem: envPub };
+  }
+  if (envPriv) {
+    const derivedPub = crypto.createPublicKey(envPriv).export({ type: "spki", format: "pem" }).toString();
+    return { privateKeyPem: envPriv, publicKeyPem: derivedPub };
+  }
+  return generateEphemeralProvenanceKeyPair();
+}
+
 function cmdCheck(args: string[]): number {
   const outDir = arg(args, "out-dir") ?? "release/out";
   const evidenceOut = arg(args, "evidence-out");
   const sbomPath = `${outDir.replace(/\/+$/, "")}/sbom.cdx.json`;
   const provPath = `${outDir.replace(/\/+$/, "")}/provenance.intoto.json`;
 
+  const signingKeys = resolveTrustedKeyPair(args);
   cmdSbom(["--out", sbomPath]);
-  cmdProvenance(["--sbom", sbomPath, "--out", provPath]);
-  const verifyRc = cmdVerifyProvenance(["--file", provPath]);
+  cmdProvenance(["--sbom", sbomPath, "--out", provPath], signingKeys);
+  const verifyRc = cmdVerifyProvenance(["--file", provPath], signingKeys.publicKeyPem);
   const { passed, lockResult, depResult, secretResult } = runScans(args);
   const scanRc = passed ? 0 : 1;
 

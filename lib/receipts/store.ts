@@ -416,10 +416,10 @@ export async function purgeExpiredReceipts(
   }
 
   // Clean up abandoned upload intents and orphaned quarantine objects (#451)
-  const { failed: abandonedFailed } = await cleanupAbandonedUploads(serviceClient, {
+  const { cleaned: abandonedCleaned, failed: abandonedFailed } = await cleanupAbandonedUploads(serviceClient, {
     now,
     batchSize,
   }).catch(() => ({ cleaned: 0, failed: 0 }));
 
-  return { purged, failed: failed + abandonedFailed };
+  return { purged, failed: failed + abandonedFailed, abandonedCleaned };
 }

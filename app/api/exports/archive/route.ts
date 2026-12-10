@@ -31,7 +31,7 @@ import { ResponseTooLargeError, parseJsonBody, responseLimitFor, serializeBounde
 import { toPublicErrorResponse } from "@/lib/api/errors";
 import { getOrCreateRequestId, REQUEST_ID_HEADER } from "@/lib/observability/requestId";
 import { isServerSupabaseConfigured } from "@/lib/supabase/server";
-import { fetchExpenses, fetchTrips, hasTripPermission } from "@/lib/supabase/queries";
+import { fetchExpenses, fetchTrips, fetchTripIdsWithPermission } from "@/lib/supabase/queries";
 import type { StellarStarClient } from "@/lib/supabase/client";
 import type { ExportAuditEventRow } from "@/types/supabase";
 import { STELLAR_EXPLORER, STELLAR_NETWORK } from "@/lib/utils/constants";

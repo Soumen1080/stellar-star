@@ -305,7 +305,7 @@ describe("Issue #420: Hide internal errors from API clients", () => {
     it("generates a new requestId if none is provided", async () => {
       const res = toPublicErrorResponse(new Error("unexpected crash"));
       const body = await res.json();
-      expect(body.requestId).toMatch(/^req_[a-zA-Z0-9_-]+$/);
+      expect(body.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
       expect(res.headers.get(REQUEST_ID_HEADER)).toBe(body.requestId);
     });
 

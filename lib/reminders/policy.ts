@@ -85,7 +85,6 @@ export function resolveReminderTarget(
 export function normalizeNote(raw: unknown): string | null | "invalid" {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") return "invalid";
-  // eslint-disable-next-line no-control-regex
   const note = raw.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
   if (!note) return null;
   if (note.length > MAX_NOTE_LENGTH) return "invalid";

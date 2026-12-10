@@ -5,6 +5,7 @@ import { fetchActiveTemplates, fetchExceptions } from "@/lib/recurring/queries";
 import { generateDueDrafts } from "@/lib/recurring/generate";
 import { utcToday } from "@/lib/recurring/schedule";
 import { consumeTenantQuota } from "@/lib/quotas/server";
+import { toPublicErrorResponse } from "@/lib/api/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

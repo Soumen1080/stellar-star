@@ -24,6 +24,7 @@ import { EXPENSE_REPLAY_FIELDS, replayFieldsUnder } from "@/lib/idempotency/repl
 import type { Expense } from "@/types/expense";
 import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { toPublicErrorResponse } from "@/lib/api/errors";
+import { parseJsonBody } from "@/lib/api/bodyLimits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -98,7 +99,7 @@ export async function PATCH(
     replayFields: ["ok", "autoMerged", ...replayFieldsUnder("data", EXPENSE_REPLAY_FIELDS)],
     principal: session.wallet_address,
     payload: body,
-    execute: () => applyExpenseUpdate(id, session.wallet_address, body, client),
+    execute: () => applyExpenseUpdate(id, session.wallet_address, body, client, auth.ctx.requestId),
   });
 }
 
@@ -107,6 +108,7 @@ async function applyExpenseUpdate(
   walletAddress: string,
   body: any,
   client: ServerClient | undefined,
+  requestId: string,
 ): Promise<NextResponse> {
   const existing = await fetchExpenseById(id, client as any);
   if (!existing) {
@@ -195,7 +197,7 @@ async function applyExpenseUpdate(
       );
     }
     return toPublicErrorResponse(err, {
-      requestId: auth.ctx.requestId,
+      requestId,
       fallbackMessage: "Failed to update expense.",
       route: "/api/expenses/[id]",
       method: "PATCH",

@@ -11,6 +11,7 @@ import { enqueueWebhookEvent } from "@/lib/api/webhooks";
 import type { Trip } from "@/types/trip";
 import { parseJsonBody, limitedJson, responseLimitFor } from "@/lib/api/bodyLimits";
 import { toPublicErrorResponse } from "@/lib/api/errors";
+import { CursorError, parseLimit } from "@/lib/pagination/keyset";
 
 /** Every JSON response here is size-capped (#418). */
 const respond = (body: unknown, init?: ResponseInit) =>
@@ -117,6 +118,7 @@ export async function POST(request: NextRequest) {
     request,
     client: apiIdempotencyClient(),
     key: idempotencyKey,
+    replayFields: replayFieldsUnder("data", TRIP_REPLAY_FIELDS),
     principal: tokenPayload.walletAddress,
     payload: body,
     format: "v1",

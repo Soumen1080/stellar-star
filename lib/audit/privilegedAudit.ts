@@ -128,7 +128,7 @@ export async function appendPrivilegedAudit(
 
   if (client) {
     try {
-      const { data: latest } = await client
+      const { data: latest } = await (client as any)
         .from("privileged_audit_log")
         .select("sequence_id, entry_hash")
         .order("sequence_id", { ascending: false })
@@ -194,7 +194,7 @@ export async function appendPrivilegedAudit(
   // 2. Database append (if client configured)
   if (client) {
     try {
-      await client.from("privileged_audit_log").insert({
+      await (client as any).from("privileged_audit_log").insert({
         id: entry.id,
         sequence_id: entry.sequenceId,
         actor_wallet: entry.actorWallet,
@@ -233,7 +233,7 @@ export async function createAuditIntegrityAnchor(
 
   if (client) {
     try {
-      const { data } = await client
+      const { data } = await (client as any)
         .from("privileged_audit_log")
         .select("*")
         .order("sequence_id", { ascending: true });
@@ -292,7 +292,7 @@ export async function createAuditIntegrityAnchor(
 
   if (client) {
     try {
-      await client.from("audit_integrity_anchors").insert({
+      await (client as any).from("audit_integrity_anchors").insert({
         id: anchor.id,
         start_sequence_id: anchor.startSequenceId,
         end_sequence_id: anchor.endSequenceId,
@@ -323,7 +323,7 @@ export async function verifyAuditChainIntegrity(
 
   if (client) {
     try {
-      const { data: logData } = await client
+      const { data: logData } = await (client as any)
         .from("privileged_audit_log")
         .select("*")
         .order("sequence_id", { ascending: true });
@@ -348,7 +348,7 @@ export async function verifyAuditChainIntegrity(
         }));
       }
 
-      const { data: anchorData } = await client
+      const { data: anchorData } = await (client as any)
         .from("audit_integrity_anchors")
         .select("*")
         .order("end_sequence_id", { ascending: true });
@@ -389,7 +389,7 @@ export async function verifyAuditChainIntegrity(
   let expectedPrevHash = GENESIS_HASH;
 
   for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
+    const entry = entries[i]!;
 
     // 1. Verify previous hash chaining
     if (entry.prevEntryHash !== expectedPrevHash) {
@@ -407,15 +407,15 @@ export async function verifyAuditChainIntegrity(
       sequenceId: entry.sequenceId,
       id: entry.id,
       actorWallet: entry.actorWallet,
-      actorRole: entry.actorRole,
+      actorRole: entry.actorRole ?? "user",
       action: entry.action,
       decision: entry.decision,
       targetType: entry.targetType,
       targetId: entry.targetId,
-      requestId: entry.requestId,
-      causationId: entry.causationId,
-      ipAddress: entry.ipAddress,
-      metadata: entry.metadata,
+      requestId: entry.requestId ?? null,
+      causationId: entry.causationId ?? null,
+      ipAddress: entry.ipAddress ?? null,
+      metadata: entry.metadata ?? {},
       prevEntryHash: entry.prevEntryHash,
       createdAt: entry.createdAt,
     });

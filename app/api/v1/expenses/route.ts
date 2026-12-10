@@ -139,39 +139,52 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const expenseId = crypto.randomUUID();
-  const expense: Expense = {
-    id: expenseId,
-    title: String(title).trim(),
-    description: body.description ? String(body.description).trim() : undefined,
-    totalAmount: String(total_amount),
-    currency: (currency || "XLM").toUpperCase(),
-    splitMode: split_mode === "custom" ? "custom" : "equal",
-    paidByMemberId: trip.members[0]?.id || crypto.randomUUID(),
-    members: trip.members,
-    shares: trip.members.map((m) => ({
-      memberId: m.id,
-      name: m.name,
-      amount: (parseFloat(total_amount) / (trip.members.length || 1)).toFixed(7),
-      paid: m.walletAddress === tokenPayload.walletAddress,
-    })),
-    createdAt: new Date().toISOString(),
-    settled: false,
-  };
+  const response = await runIdempotentMutation({
+    request,
+    client: apiIdempotencyClient(),
+    key: idempotencyKey,
+    replayFields: replayFieldsUnder("data", EXPENSE_REPLAY_FIELDS),
+    principal: tokenPayload.walletAddress,
+    payload: body,
+    format: "v1",
+    execute: async () => {
+      const expenseId = crypto.randomUUID();
+      const expense: Expense = {
+        id: expenseId,
+        title: String(title).trim(),
+        description: body.description ? String(body.description).trim() : undefined,
+        totalAmount: String(total_amount),
+        currency: (currency || "XLM").toUpperCase(),
+        splitMode: split_mode === "custom" ? "custom" : "equal",
+        paidByMemberId: trip.members[0]?.id || crypto.randomUUID(),
+        members: trip.members,
+        shares: trip.members.map((m) => ({
+          memberId: m.id,
+          name: m.name,
+          amount: (parseFloat(total_amount) / (trip.members.length || 1)).toFixed(7),
+          paid: m.walletAddress === tokenPayload.walletAddress,
+        })),
+        createdAt: new Date().toISOString(),
+        settled: false,
+      };
 
-  const created = await insertExpense(expense, trip_id);
+      const created = await insertExpense(expense, trip_id);
 
-  // Trigger webhook event
-  enqueueWebhookEvent({
-    id: created.id,
-    event: "expense.created",
-    data: {
-      expense_id: created.id,
-      trip_id,
-      title: created.title,
-      total_amount: created.totalAmount,
-      currency: created.currency,
-      created_at: created.createdAt,
+      // Trigger webhook event
+      enqueueWebhookEvent({
+        id: created.id,
+        event: "expense.created",
+        data: {
+          expense_id: created.id,
+          trip_id,
+          title: created.title,
+          total_amount: created.totalAmount,
+          currency: created.currency,
+          created_at: created.createdAt,
+        },
+      });
+
+      return respond({ data: created }, { status: 201 });
     },
   });
 

@@ -134,7 +134,7 @@ export function checkStaffAuthorization(request: NextRequest | Request): {
       const expected = Buffer.from(configuredStaffSecret);
       const actual = Buffer.from(token);
       if (actual.length === expected.length && timingSafeEqual(actual, expected)) {
-        return { authorized: true, staffIdentifier: "staff-bearer-token", role: "support_agent" };
+        return { authorized: true, staffIdentifier: "staff-secret-key", role: "support_agent" };
       }
     }
 
@@ -147,21 +147,15 @@ export function checkStaffAuthorization(request: NextRequest | Request): {
         .filter(Boolean);
 
       const wallet = session.wallet_address.toUpperCase();
-      if (allowedWallets.length === 0 || allowedWallets.includes(wallet)) {
+      // An empty allowlist must never turn every authenticated customer into
+      // staff. Administrative access is deny-by-default until operators
+      // explicitly configure at least one staff wallet.
+      if (allowedWallets.length > 0 && allowedWallets.includes(wallet)) {
         return { authorized: true, staffIdentifier: session.wallet_address, role: "support_staff" };
       }
     }
   }
 
-  // Development/Test fallback: if no secrets are configured in environment, permit authenticated development inspect
-  if (
-    process.env.NODE_ENV === "development" ||
-    process.env.NODE_ENV === "test" ||
-    (!configuredStaffSecret && !configuredOperatorSecret)
-  ) {
-    const fallbackStaffId = headers.get("x-staff-id") || "dev-support-staff";
-    return { authorized: true, staffIdentifier: fallbackStaffId, role: "developer" };
-  }
 
   return { authorized: false, staffIdentifier: "anonymous", role: "none" };
 }

@@ -196,6 +196,7 @@ CREATE TABLE IF NOT EXISTS public.settlement_intent_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE public.settlement_intent_events ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS settlement_intent_events_select_party ON public.settlement_intent_events;
 CREATE POLICY settlement_intent_events_select_party ON public.settlement_intent_events
   FOR SELECT TO authenticated USING (EXISTS (
     SELECT 1 FROM public.settlement_intents i WHERE i.id=intent_id

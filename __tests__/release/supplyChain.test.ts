@@ -205,6 +205,53 @@ describe("Supply-Chain Provenance & Security Controls (Issue #481)", () => {
       expect(ev.data.passed).toBe(true);
       expect(ev.data.lockfilesEnforced).toBe(true);
       expect(ev.data.secretFindingsCount).toBe(0);
+
+      // verify-provenance must fail closed without a trusted public key
+      expect(() =>
+        execFileSync(
+          "npx",
+          ["tsx", path.join(ROOT, "scripts/supply-chain.ts"), "verify-provenance", "--file", path.join(tmpDir, "provenance.intoto.json")],
+          { cwd: ROOT, stdio: "pipe" },
+        ),
+      ).toThrow();
+
+      // verify-provenance must reject provenance signed by an untrusted key
+      const untrustedPub = path.join(tmpDir, "untrusted.pub.pem");
+      fs.writeFileSync(untrustedPub, generateEphemeralProvenanceKeyPair().publicKeyPem, "utf8");
+      expect(() =>
+        execFileSync(
+          "npx",
+          [
+            "tsx",
+            path.join(ROOT, "scripts/supply-chain.ts"),
+            "verify-provenance",
+            "--file",
+            path.join(tmpDir, "provenance.intoto.json"),
+            "--public-key",
+            untrustedPub,
+          ],
+          { cwd: ROOT, stdio: "pipe" },
+        ),
+      ).toThrow();
+
+      // verify-provenance passes when given the matching trusted public key
+      const trustedPub = path.join(tmpDir, "trusted.pub.pem");
+      fs.writeFileSync(trustedPub, prov.publicKeyPem, "utf8");
+      expect(() =>
+        execFileSync(
+          "npx",
+          [
+            "tsx",
+            path.join(ROOT, "scripts/supply-chain.ts"),
+            "verify-provenance",
+            "--file",
+            path.join(tmpDir, "provenance.intoto.json"),
+            "--public-key",
+            trustedPub,
+          ],
+          { cwd: ROOT, stdio: "pipe" },
+        ),
+      ).not.toThrow();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

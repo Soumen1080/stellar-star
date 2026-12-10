@@ -389,6 +389,7 @@ export function useExpenseForm({
       category,
       currency,
       description,
+      locale,
       members,
       onSuccess,
       paidByMemberId,

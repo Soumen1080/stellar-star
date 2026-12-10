@@ -338,14 +338,14 @@ export const OPENAPI_SPEC = {
       get: {
         summary: "List scoped API tokens",
         operationId: "listTokens",
-        security: [],
+        security: [{ WalletSession: [] }],
         responses: { "200": { description: "Token list" }, "401": { $ref: "#/components/responses/UnauthorizedError" } },
       },
       post: {
         summary: "Create a scoped API token",
         operationId: "createToken",
-        security: [],
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["wallet_address"], properties: { wallet_address: { type: "string" }, name: { type: "string", maxLength: 120 }, scopes: { type: "array", maxItems: 6, items: { type: "string" } }, expires_in_days: { type: "integer", minimum: 1, maximum: 365 } } } } } },
+        security: [{ WalletSession: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { name: { type: "string", maxLength: 120 }, scopes: { type: "array", maxItems: 6, items: { type: "string" } }, expires_in_days: { type: "integer", minimum: 1, maximum: 365 } } } } } },
         responses: { "201": { description: "Token created; full token shown once" }, "400": { $ref: "#/components/responses/BadRequestError" }, "401": { $ref: "#/components/responses/UnauthorizedError" } },
       },
     },
@@ -353,7 +353,7 @@ export const OPENAPI_SPEC = {
       delete: {
         summary: "Revoke an API token",
         operationId: "revokeToken",
-        security: [],
+        security: [{ WalletSession: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: { "200": { description: "Token revoked" }, "401": { $ref: "#/components/responses/UnauthorizedError" }, "404": { $ref: "#/components/responses/NotFoundError" } },
       },
@@ -369,6 +369,7 @@ export const OPENAPI_SPEC = {
   },
   components: {
     securitySchemes: {
+      WalletSession: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
       BearerAuth: {
         type: "http",
         scheme: "bearer",
@@ -585,7 +586,7 @@ export const OPENAPI_SPEC = {
 /** Adds a consistent, machine-readable contract declaration to every operation. */
 export function getOpenApiDocument() {
   const document: any = JSON.parse(JSON.stringify(OPENAPI_SPEC));
-  for (const [, pathItem] of Object.entries(document.paths) as [string, any][]) {
+  for (const [route, pathItem] of Object.entries(document.paths) as [string, any][]) {
     for (const method of ["get", "post", "put", "patch", "delete", "options", "head"]) {
       const operation = pathItem[method];
       if (!operation) continue;
@@ -606,7 +607,7 @@ export function getOpenApiDocument() {
       };
       operation["x-api-contract"] = {
         authentication: tokenManagement
-          ? { mode: "wallet session or X-Wallet-Address; POST /tokens also accepts wallet_address in the body" }
+          ? { mode: "verified wallet session" }
           : { scheme: "BearerAuth", requiredScopes: scopes[`${method.toUpperCase()} ${route}`] ?? [] },
         pagination: { supported: Boolean(pageLimit), limitParameter: pageLimit?.name ?? null, cursorParameter: parameters.find((parameter: any) => parameter.name === "cursor")?.name ?? null },
         errors: Object.keys(operation.responses ?? {}).filter((status) => Number(status) >= 400),

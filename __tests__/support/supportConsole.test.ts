@@ -274,7 +274,7 @@ describe("Support Console & Incident Response (#314)", () => {
     it("rejects lookup with missing query with 400", async () => {
       const req = new NextRequest("http://localhost:3000/api/support/lookup", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-staff-id": "test-agent-bob" },
         body: JSON.stringify({ query: "" }),
       });
 
@@ -304,6 +304,7 @@ describe("Support Console & Incident Response (#314)", () => {
       // Verify audit logs endpoint returns the access event
       const auditReq = new NextRequest("http://localhost:3000/api/support/audit-logs", {
         method: "GET",
+        headers: { "x-staff-id": "test-agent-bob" },
       });
       const auditRes = await auditLogsRoute(auditReq);
       expect(auditRes.status).toBe(200);

@@ -12,6 +12,7 @@ import { TRIP_REPLAY_FIELDS } from "@/lib/idempotency/replay";
 import type { Trip } from "@/types/trip";
 import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { toPublicErrorResponse } from "@/lib/api/errors";
+import { parseJsonBody } from "@/lib/api/bodyLimits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

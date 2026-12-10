@@ -92,6 +92,8 @@ export interface EventEnvelope<
 
 export interface EventValidationErrorDetail {
   path: string;
+  /** Backwards-compatible alias used by API clients and validation tests. */
+  field?: string;
   message: string;
   code: string;
 }

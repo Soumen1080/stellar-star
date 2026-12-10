@@ -8,7 +8,7 @@ export function parseRequestId(value: string | null | undefined): string | null 
   return candidate && REQUEST_ID_PATTERN.test(candidate) ? candidate.toLowerCase() : null;
 }
 
-/** Creates a UUID for one user-visible settlement or recovery interaction. */
+/** Creates a UUID request ID for one user-visible interaction. */
 export function createRequestId(): string {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID();

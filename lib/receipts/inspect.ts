@@ -151,7 +151,6 @@ export function scanReceipt(bytes: Uint8Array, type: ReceiptContentType): ScanRe
 /** Strips path components and control characters; never used to build a storage path. */
 export function sanitizeFileName(raw: string | null | undefined, ext: string): string {
   const base = (raw ?? "").split(/[\\/]/).pop() ?? "";
-  // eslint-disable-next-line no-control-regex
   const cleaned = base.replace(/[\u0000-\u001f\u007f"<>|*?:]/g, "").replace(/\s+/g, " ").trim();
   const name = Array.from(cleaned).slice(0, MAX_FILE_NAME_LENGTH).join("");
   return name && name !== "." && name !== ".." ? name : `receipt.${ext}`;

@@ -152,3 +152,7 @@ GRANT SELECT, INSERT ON public.object_access_logs TO authenticated;
 GRANT ALL ON public.object_access_logs TO service_role;
 
 NOTIFY pgrst, 'reload schema';
+
+INSERT INTO public.schema_migrations (version, name, checksum)
+VALUES ('0031', '0031_private_object_encryption_and_rotation', 'private_object_encryption_and_rotation_v1')
+ON CONFLICT (version) DO NOTHING;

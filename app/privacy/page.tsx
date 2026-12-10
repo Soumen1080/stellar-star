@@ -11,6 +11,7 @@ import { useAccessToken } from "@/lib/supabase/useSession";
 import { useWallet } from "@/hooks/useWallet";
 import { useToast } from "@/components/ui/Toast";
 import { clearAllPendingOnChainForWallet } from "@/lib/utils/pendingOnChain";
+import { createIdempotencyKeyHolder, idempotencyHeaders } from "@/lib/idempotency/client";
 
 export default function PrivacyPage() {
   const { user, signOut } = useAuth();

@@ -40,6 +40,7 @@ import { checkEligibility, recordInvite } from "@/lib/onboarding/abuseResistance
 import { requireIdempotencyKey, runIdempotentMutation } from "@/lib/idempotency/route";
 import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { toPublicErrorResponse } from "@/lib/api/errors";
+import { parseJsonBody } from "@/lib/api/bodyLimits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

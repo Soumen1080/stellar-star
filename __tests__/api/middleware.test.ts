@@ -73,6 +73,34 @@ describe("Developer API Middleware (Auth, Scopes, Idempotency, Audit Logs)", () 
     }
   });
 
+  it("returns a v1 400 for a missing required idempotency key", async () => {
+    const { token } = generateScopedToken({
+      walletAddress: testWallet,
+      name: "Idempotent Writer",
+      scopes: ["trips:write"],
+    });
+    const req = new NextRequest("http://localhost/api/v1/trips", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    const result = await authenticateApiRequest(req, {
+      requiredScopes: ["trips:write"],
+      requireIdempotencyKey: true,
+    });
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.response.status).toBe(400);
+    expect(await result.response.json()).toEqual({
+      error: {
+        code: "IDEMPOTENCY_KEY_REQUIRED",
+        message: expect.any(String),
+        status: 400,
+      },
+    });
+  });
+
   it("caches and replays idempotent responses", () => {
     const idempotencyKey = "test-uuid-idempotency-key-12345";
     const initialBody = { data: { id: "trip-99", name: "Tokyo" } };

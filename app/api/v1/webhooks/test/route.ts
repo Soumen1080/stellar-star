@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authenticateApiRequest, recordAuditLog } from "@/lib/api/middleware";
+import { apiIdempotencyClient, authenticateApiRequest, recordAuditLog } from "@/lib/api/middleware";
 import { parseJsonBody } from "@/lib/api/bodyLimits";
 import { toPublicErrorResponse } from "@/lib/api/errors";
 import { enqueueDurableWebhookPing } from "@/lib/api/webhooks";
+import { runIdempotentMutation } from "@/lib/idempotency/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,7 +40,19 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const delivery = await enqueueDurableWebhookPing(webhookId, tokenPayload.walletAddress);
+    const response = await runIdempotentMutation({
+      request,
+      client: apiIdempotencyClient(),
+      key: idempotencyKey,
+      replayFields: ["data.id", "data.webhookId", "data.event", "data.status", "data.createdAt"],
+      principal: tokenPayload.walletAddress,
+      payload: { webhookId },
+      format: "v1",
+      execute: async () => {
+        const delivery = await enqueueDurableWebhookPing(webhookId, tokenPayload.walletAddress);
+        return NextResponse.json({ data: delivery });
+      },
+    });
 
     recordAuditLog({
       timestamp: new Date().toISOString(),
@@ -47,14 +60,14 @@ export async function POST(request: NextRequest) {
       walletAddress: tokenPayload.walletAddress,
       method: "POST",
       path: "/api/v1/webhooks/test",
-      statusCode: 200,
+      statusCode: response.status,
       latencyMs: Date.now() - startTime,
       ip,
       userAgent,
       idempotencyKey,
     });
 
-    return NextResponse.json({ data: delivery });
+    return response;
   } catch (err: unknown) {
     return toPublicErrorResponse(err, {
       format: "v1",

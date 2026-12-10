@@ -1,32 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revokeToken } from "@/lib/api/tokens";
-import { decodeClaims } from "@/lib/supabase/session";
+import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { enforceTokenManagementLimit } from "@/lib/api/tokenRoute";
+import { requireIdempotencyKey, runIdempotentMutation } from "@/lib/idempotency/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function getWalletFromRequest(request: NextRequest): string | null {
-  const authHeader = request.headers.get("authorization");
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    const raw = authHeader.slice(7).trim();
-    const claims = decodeClaims(raw);
-    if (claims?.wallet_address) {
-      return claims.wallet_address.toUpperCase();
-    }
-  }
-
-  const headerWallet = request.headers.get("x-wallet-address");
-  if (headerWallet) return headerWallet.trim().toUpperCase();
-
-  return null;
-}
 
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const wallet = getWalletFromRequest(request);
+  const auth = authenticateWalletRequest(request);
+  const wallet = auth.ok ? auth.ctx.actor.wallet.toUpperCase() : null;
   if (!wallet) {
     return NextResponse.json(
       { error: { code: "UNAUTHORIZED", message: "Wallet authentication required.", status: 401 } },
@@ -36,6 +23,9 @@ export async function DELETE(
 
   const limited = await enforceTokenManagementLimit(request, wallet);
   if (limited) return limited;
+
+  const idempotency = requireIdempotencyKey(request, { format: "v1" });
+  if (!idempotency.ok) return idempotency.response;
 
   const { id } = await params;
   return runIdempotentMutation({

@@ -21,7 +21,7 @@
  * The scheduled run is GET /api/settlement/reconciliation-worker/cron.
  */
 
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getReconciliationReport, type ReportFilter } from "@/lib/settlement/reconciliationWorker";
 import { authorizeReconciliationRun, resolveReconciliationActor } from "@/lib/settlement/reconciliationAuth";
 import {
@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
   const auth = authorizeReconciliationRun(request);
   if (!auth.ok) return refusal(auth, requestId);
 
-  let body: { batchSize?: unknown; walletAddress?: unknown } = {};
+  let body: { batchSize?: unknown; walletAddress?: unknown; action?: unknown; jobId?: unknown } = {};
   const parsedBody = await parseJsonBody(request, { route: "/api/settlement/reconciliation-worker", requestId, allowEmpty: true });
   if (!parsedBody.ok) return parsedBody.response;
   body = (parsedBody.value ?? {}) as typeof body;

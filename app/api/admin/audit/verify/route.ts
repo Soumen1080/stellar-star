@@ -7,7 +7,6 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { checkStaffAuthorization } from "@/lib/support/service";
-import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { createServiceRoleClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 import { verifyAuditChainIntegrity, createAuditIntegrityAnchor } from "@/lib/audit/privilegedAudit";
 import { getOrCreateRequestId, REQUEST_ID_HEADER } from "@/lib/observability/requestId";
@@ -20,16 +19,13 @@ export async function GET(request: NextRequest) {
 
   const staffAuth = checkStaffAuthorization(request);
   if (!staffAuth.authorized) {
-    const userAuth = await authenticateWalletRequest(request);
-    if (!userAuth.ok) {
-      return NextResponse.json(
-        { error: "Unauthorized: Access restricted to authorized operators or compliance auditors.", code: "AUTH_REQUIRED" },
-        { status: 403, headers: { [REQUEST_ID_HEADER]: requestId } },
-      );
-    }
+    return NextResponse.json(
+      { error: "Unauthorized: staff authorization is required.", code: "STAFF_AUTH_REQUIRED" },
+      { status: 403, headers: { [REQUEST_ID_HEADER]: requestId } },
+    );
   }
 
-  const client = isServerSupabaseConfigured() ? createServiceRoleClient() : undefined;
+  const client = isServerSupabaseConfigured() ? createServiceRoleClient() ?? undefined : undefined;
   const report = await verifyAuditChainIntegrity(client);
 
   return NextResponse.json(
@@ -43,16 +39,13 @@ export async function POST(request: NextRequest) {
 
   const staffAuth = checkStaffAuthorization(request);
   if (!staffAuth.authorized) {
-    const userAuth = await authenticateWalletRequest(request);
-    if (!userAuth.ok) {
-      return NextResponse.json(
-        { error: "Unauthorized: Access restricted to authorized operators.", code: "AUTH_REQUIRED" },
-        { status: 403, headers: { [REQUEST_ID_HEADER]: requestId } },
-      );
-    }
+    return NextResponse.json(
+      { error: "Unauthorized: staff authorization is required.", code: "STAFF_AUTH_REQUIRED" },
+      { status: 403, headers: { [REQUEST_ID_HEADER]: requestId } },
+    );
   }
 
-  const client = isServerSupabaseConfigured() ? createServiceRoleClient() : undefined;
+  const client = isServerSupabaseConfigured() ? createServiceRoleClient() ?? undefined : undefined;
   const anchor = await createAuditIntegrityAnchor(
     {
       anchoredBy: staffAuth.authorized ? `staff:${staffAuth.staffIdentifier}` : "admin",

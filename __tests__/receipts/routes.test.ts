@@ -303,11 +303,11 @@ describe("retention sweep", () => {
 
   it("purges with the right secret", async () => {
     process.env.CRON_SECRET = "s3cret";
-    mocked.purgeExpiredReceipts.mockResolvedValue({ purged: 2, failed: 0 });
+    mocked.purgeExpiredReceipts.mockResolvedValue({ purged: 2, failed: 0, abandonedCleaned: 0 });
     const res = await retentionRoute(
       new NextRequest("http://x/api/receipts/retention", { headers: { Authorization: "Bearer s3cret" } }),
     );
     expect(res.status).toBe(200);
-    expect((await res.json()).data).toEqual({ purged: 2, failed: 0 });
+    expect((await res.json()).data).toEqual({ purged: 2, failed: 0, abandonedCleaned: 0 });
   });
 });
