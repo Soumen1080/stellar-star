@@ -375,32 +375,52 @@ describe("Soroban Release Governance (Issue #482)", () => {
       result: { auth: [], retval },
     });
 
-    jest.mocked(server.loadAccount).mockResolvedValue({ sequenceNumber: () => "10" } as never);
-    jest.mocked(sorobanServer.simulateTransaction).mockImplementation(async (tx: unknown) => {
-      const rawXdr = Buffer.from((tx as { toXDR: () => string }).toXDR(), "base64");
-      if (rawXdr.includes("get_abi_version") || rawXdr.includes("get_version")) {
-        return simSuccess(nativeToScVal(3, { type: "u32" })) as never;
+    const fetchSpy = jest.spyOn(global, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/fee_stats")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ fee_charged: { p50: "100", mode: "100" }, last_ledger_base_fee: "100" }),
+        } as Response;
       }
-      if (rawXdr.includes("get_pool_contract")) {
-        return simSuccess(new Address(poolId).toScVal()) as never;
-      }
-      return simSuccess(new Address(assetId).toScVal()) as never;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ sequence: "10" }),
+      } as Response;
     });
 
-    const ok = await verifyActiveContractRelease(
-      caller,
-      {
-        contractId: "CBS2BJQ4ZC2ZSAZ5XS47BGC6Q7VTMJA4SE2PVHFXGXAZI5ES6H645WHO",
-        poolContractId: poolId,
-        settlementAssetId: assetId,
-        abiVersion: 3,
-        storageVersion: 3,
-        wasmSha256: "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
-      },
-      "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
-    );
-    expect(ok.safe).toBe(true);
-    expect(ok.mismatches).toEqual([]);
+    try {
+      jest.mocked(server.loadAccount).mockResolvedValue({ sequenceNumber: () => "10" } as never);
+      jest.mocked(sorobanServer.simulateTransaction).mockImplementation(async (tx: unknown) => {
+        const rawXdr = Buffer.from((tx as { toXDR: () => string }).toXDR(), "base64");
+        if (rawXdr.includes("get_abi_version") || rawXdr.includes("get_version")) {
+          return simSuccess(nativeToScVal(3, { type: "u32" })) as never;
+        }
+        if (rawXdr.includes("get_pool_contract")) {
+          return simSuccess(new Address(poolId).toScVal()) as never;
+        }
+        return simSuccess(new Address(assetId).toScVal()) as never;
+      });
+
+      const ok = await verifyActiveContractRelease(
+        caller,
+        {
+          contractId: "CBS2BJQ4ZC2ZSAZ5XS47BGC6Q7VTMJA4SE2PVHFXGXAZI5ES6H645WHO",
+          poolContractId: poolId,
+          settlementAssetId: assetId,
+          abiVersion: 3,
+          storageVersion: 3,
+          wasmSha256: "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
+        },
+        "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
+      );
+      expect(ok.safe).toBe(true);
+      expect(ok.mismatches).toEqual([]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
 
     const mismatch = verifyDeployedContractRelease(
       {

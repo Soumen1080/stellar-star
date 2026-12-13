@@ -176,9 +176,13 @@ describe("Supply-Chain Provenance & Security Controls (Issue #481)", () => {
     expect(pkgs.some((p) => p.name === "soroban-sdk")).toBe(true);
   });
 
-  it("runs scripts/supply-chain.ts check CLI offline and writes retrievable SBOM, provenance, and evidence", () => {
+  it("runs scripts/supply-chain.ts check CLI offline with --allow-ephemeral-provenance and verifies trusted keys", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "stellar-star-sc-cli-"));
     const evidencePath = path.join(tmpDir, "supply-chain.json");
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.PROVENANCE_SIGNING_PRIVATE_KEY;
+    delete cleanEnv.PROVENANCE_SIGNING_PUBLIC_KEY;
+
     try {
       execFileSync(
         "npx",
@@ -187,12 +191,13 @@ describe("Supply-Chain Provenance & Security Controls (Issue #481)", () => {
           path.join(ROOT, "scripts/supply-chain.ts"),
           "check",
           "--offline",
+          "--allow-ephemeral-provenance",
           "--out-dir",
           tmpDir,
           "--evidence-out",
           evidencePath,
         ],
-        { cwd: ROOT, stdio: "pipe" },
+        { cwd: ROOT, env: cleanEnv, stdio: "pipe" },
       );
 
       const sbom = JSON.parse(fs.readFileSync(path.join(tmpDir, "sbom.cdx.json"), "utf8"));
@@ -203,6 +208,10 @@ describe("Supply-Chain Provenance & Security Controls (Issue #481)", () => {
       expect(verifySignedProvenance(prov).valid).toBe(true);
       expect(ev.name).toBe("supply-chain");
       expect(ev.data.passed).toBe(true);
+      expect(ev.data.scansPassed).toBe(true);
+      expect(ev.data.provenanceMode).toBe("ephemeral");
+      expect(ev.data.provenanceSigned).toBe(true);
+      expect(ev.data.provenanceVerified).toBe(true);
       expect(ev.data.lockfilesEnforced).toBe(true);
       expect(ev.data.secretFindingsCount).toBe(0);
 
@@ -211,7 +220,7 @@ describe("Supply-Chain Provenance & Security Controls (Issue #481)", () => {
         execFileSync(
           "npx",
           ["tsx", path.join(ROOT, "scripts/supply-chain.ts"), "verify-provenance", "--file", path.join(tmpDir, "provenance.intoto.json")],
-          { cwd: ROOT, stdio: "pipe" },
+          { cwd: ROOT, env: cleanEnv, stdio: "pipe" },
         ),
       ).toThrow();
 
@@ -230,7 +239,7 @@ describe("Supply-Chain Provenance & Security Controls (Issue #481)", () => {
             "--public-key",
             untrustedPub,
           ],
-          { cwd: ROOT, stdio: "pipe" },
+          { cwd: ROOT, env: cleanEnv, stdio: "pipe" },
         ),
       ).toThrow();
 
@@ -249,9 +258,121 @@ describe("Supply-Chain Provenance & Security Controls (Issue #481)", () => {
             "--public-key",
             trustedPub,
           ],
-          { cwd: ROOT, stdio: "pipe" },
+          { cwd: ROOT, env: cleanEnv, stdio: "pipe" },
         ),
       ).not.toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles configured signing keys, --skip-provenance, and fails closed when unconfigured", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "stellar-star-sc-modes-"));
+    const evidencePath = path.join(tmpDir, "supply-chain.json");
+    const provPath = path.join(tmpDir, "provenance.intoto.json");
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.PROVENANCE_SIGNING_PRIVATE_KEY;
+    delete cleanEnv.PROVENANCE_SIGNING_PUBLIC_KEY;
+
+    try {
+      // 1. Without a signing key or explicit mode flag, check and provenance fail closed
+      expect(() =>
+        execFileSync(
+          "npx",
+          ["tsx", path.join(ROOT, "scripts/supply-chain.ts"), "check", "--offline", "--out-dir", tmpDir],
+          { cwd: ROOT, env: cleanEnv, stdio: "pipe" },
+        ),
+      ).toThrow();
+      expect(fs.existsSync(provPath)).toBe(false);
+
+      expect(() =>
+        execFileSync(
+          "npx",
+          ["tsx", path.join(ROOT, "scripts/supply-chain.ts"), "provenance", "--out", provPath],
+          { cwd: ROOT, env: cleanEnv, stdio: "pipe" },
+        ),
+      ).toThrow();
+
+      // 2. --skip-provenance runs SBOM + scans without writing provenance and marks provenanceVerified=false
+      fs.writeFileSync(provPath, '{"stale":true}\n', "utf8");
+      execFileSync(
+        "npx",
+        [
+          "tsx",
+          path.join(ROOT, "scripts/supply-chain.ts"),
+          "check",
+          "--offline",
+          "--skip-provenance",
+          "--out-dir",
+          tmpDir,
+          "--evidence-out",
+          evidencePath,
+        ],
+        { cwd: ROOT, env: cleanEnv, stdio: "pipe" },
+      );
+
+      expect(fs.existsSync(provPath)).toBe(false);
+      expect(fs.existsSync(path.join(tmpDir, "sbom.cdx.json"))).toBe(true);
+      const skippedEv = JSON.parse(fs.readFileSync(evidencePath, "utf8"));
+      expect(skippedEv.data.passed).toBe(false);
+      expect(skippedEv.data.scansPassed).toBe(true);
+      expect(skippedEv.data.provenanceMode).toBe("skipped");
+      expect(skippedEv.data.provenanceSigned).toBe(false);
+      expect(skippedEv.data.provenanceVerified).toBe(false);
+      expect(skippedEv.data.provenanceKeyId).toBeNull();
+
+      // 3. Configured signing key signs and verifies provenance under trusted identity
+      const keys = generateEphemeralProvenanceKeyPair();
+      const otherKeys = generateEphemeralProvenanceKeyPair();
+      execFileSync(
+        "npx",
+        [
+          "tsx",
+          path.join(ROOT, "scripts/supply-chain.ts"),
+          "check",
+          "--offline",
+          "--out-dir",
+          tmpDir,
+          "--evidence-out",
+          evidencePath,
+        ],
+        {
+          cwd: ROOT,
+          env: {
+            ...cleanEnv,
+            PROVENANCE_SIGNING_PRIVATE_KEY: keys.privateKeyPem,
+            PROVENANCE_SIGNING_PUBLIC_KEY: keys.publicKeyPem,
+          },
+          stdio: "pipe",
+        },
+      );
+
+      const signedProv = JSON.parse(fs.readFileSync(provPath, "utf8"));
+      const signedEv = JSON.parse(fs.readFileSync(evidencePath, "utf8"));
+      expect(verifySignedProvenance(signedProv, keys.publicKeyPem)).toEqual({ valid: true, errors: [] });
+      expect(signedEv.data.passed).toBe(true);
+      expect(signedEv.data.provenanceMode).toBe("configured");
+      expect(signedEv.data.provenanceSigned).toBe(true);
+      expect(signedEv.data.provenanceVerified).toBe(true);
+      expect(signedEv.data.provenanceKeyId).toBe(keys.keyId);
+
+      // 4. Mismatched configured public/private keys must fail closed and leave no provenance artifact
+      expect(() =>
+        execFileSync(
+          "npx",
+          ["tsx", path.join(ROOT, "scripts/supply-chain.ts"), "check", "--offline", "--out-dir", tmpDir],
+          {
+            cwd: ROOT,
+            env: {
+              ...cleanEnv,
+              PROVENANCE_SIGNING_PRIVATE_KEY: keys.privateKeyPem,
+              PROVENANCE_SIGNING_PUBLIC_KEY: otherKeys.publicKeyPem,
+            },
+            stdio: "pipe",
+          },
+        ),
+      ).toThrow();
+      expect(fs.existsSync(provPath)).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

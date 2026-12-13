@@ -6,10 +6,10 @@
  *
  * Commands:
  *   npx tsx scripts/supply-chain.ts sbom [--out release/out/sbom.cdx.json]
- *   npx tsx scripts/supply-chain.ts provenance [--sbom release/out/sbom.cdx.json] [--out release/out/provenance.intoto.json]
+ *   npx tsx scripts/supply-chain.ts provenance [--sbom release/out/sbom.cdx.json] [--out release/out/provenance.intoto.json] [--allow-ephemeral-provenance]
  *   npx tsx scripts/supply-chain.ts verify-provenance --file release/out/provenance.intoto.json
  *   npx tsx scripts/supply-chain.ts scan [--audit-json <file>] [--offline]
- *   npx tsx scripts/supply-chain.ts check [--out-dir release/out] [--evidence-out release/evidence/supply-chain.json] [--offline]
+ *   npx tsx scripts/supply-chain.ts check [--out-dir release/out] [--evidence-out release/evidence/supply-chain.json] [--offline] [--skip-provenance | --allow-ephemeral-provenance]
  */
 
 import crypto from "node:crypto";
@@ -33,6 +33,16 @@ const ROOT = path.resolve(__dirname, "..");
 function arg(args: string[], name: string): string | undefined {
   const idx = args.indexOf(`--${name}`);
   return idx >= 0 ? args[idx + 1] : undefined;
+}
+
+function normalizePemInput(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!trimmed.includes("\n") && trimmed.includes("\\n")) {
+    return trimmed.replace(/\\n/g, "\n").trim();
+  }
+  return trimmed;
 }
 
 function readRepoFile(rel: string): string {
@@ -70,6 +80,10 @@ function writeOut(outPath: string, content: string): string {
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, content, "utf8");
   return abs;
+}
+
+function removeOutIfExists(outPath: string): void {
+  fs.rmSync(path.resolve(ROOT, outPath), { force: true });
 }
 
 function listTrackedTextFiles(): Array<{ path: string; content: string }> {
@@ -146,6 +160,15 @@ function cmdProvenance(
   const sbomPath = arg(args, "sbom") ?? "release/out/sbom.cdx.json";
   const out = arg(args, "out") ?? "release/out/provenance.intoto.json";
   const target = arg(args, "target") ?? "PUBLIC";
+  const allowEphemeral = args.includes("--allow-ephemeral-provenance");
+
+  const privateKeyPem = signingKeys?.privateKeyPem ?? normalizePemInput(process.env.PROVENANCE_SIGNING_PRIVATE_KEY);
+  if (!privateKeyPem && !allowEphemeral) {
+    console.error(
+      "✗ Provenance signing key required: set PROVENANCE_SIGNING_PRIVATE_KEY or pass --allow-ephemeral-provenance.",
+    );
+    return 1;
+  }
 
   let sbomRaw = readOptionalRepoFile(sbomPath);
   if (!sbomRaw) {
@@ -181,8 +204,8 @@ function cmdProvenance(
       : "local://stellar-star-supply-chain",
     invocationId: process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`,
     materials,
-    privateKeyPem: signingKeys?.privateKeyPem ?? process.env.PROVENANCE_SIGNING_PRIVATE_KEY,
-    publicKeyPem: signingKeys?.publicKeyPem ?? process.env.PROVENANCE_SIGNING_PUBLIC_KEY,
+    privateKeyPem,
+    publicKeyPem: signingKeys?.publicKeyPem ?? normalizePemInput(process.env.PROVENANCE_SIGNING_PUBLIC_KEY),
     keyId: signingKeys?.keyId,
   });
 
@@ -201,7 +224,9 @@ function cmdVerifyProvenance(args: string[], trustedPublicKeyPem?: string): numb
   }
   const pubKey =
     trustedPublicKeyPem ??
-    (pubKeyPath ? fs.readFileSync(path.resolve(ROOT, pubKeyPath), "utf8") : process.env.PROVENANCE_SIGNING_PUBLIC_KEY);
+    normalizePemInput(
+      pubKeyPath ? fs.readFileSync(path.resolve(ROOT, pubKeyPath), "utf8") : process.env.PROVENANCE_SIGNING_PUBLIC_KEY,
+    );
   if (!pubKey) {
     console.error("✗ Trusted public key required: pass --public-key <path> or set PROVENANCE_SIGNING_PUBLIC_KEY.");
     return 1;
@@ -277,25 +302,48 @@ function cmdScan(args: string[]): number {
   return passed ? 0 : 1;
 }
 
-function resolveTrustedKeyPair(args: string[]): {
-  privateKeyPem?: string;
-  publicKeyPem: string;
-  keyId?: string;
-} {
-  const pubKeyPath = arg(args, "public-key");
-  const envPriv = process.env.PROVENANCE_SIGNING_PRIVATE_KEY;
-  const envPub = pubKeyPath
-    ? fs.readFileSync(path.resolve(ROOT, pubKeyPath), "utf8")
-    : process.env.PROVENANCE_SIGNING_PUBLIC_KEY;
+type ResolvedProvenanceSigning =
+  | { mode: "skipped" }
+  | { mode: "configured" | "ephemeral"; privateKeyPem: string; publicKeyPem: string; keyId?: string };
 
-  if (envPub) {
-    return { privateKeyPem: envPriv, publicKeyPem: envPub };
+function resolveTrustedKeyPair(args: string[]): ResolvedProvenanceSigning {
+  const skipProvenance = args.includes("--skip-provenance");
+  const allowEphemeral = args.includes("--allow-ephemeral-provenance");
+  if (skipProvenance && allowEphemeral) {
+    throw new Error("--skip-provenance and --allow-ephemeral-provenance cannot be combined.");
   }
+
+  const pubKeyPath = arg(args, "public-key");
+  const envPriv = normalizePemInput(process.env.PROVENANCE_SIGNING_PRIVATE_KEY);
+  const envPub = normalizePemInput(
+    pubKeyPath ? fs.readFileSync(path.resolve(ROOT, pubKeyPath), "utf8") : process.env.PROVENANCE_SIGNING_PUBLIC_KEY,
+  );
+
+  if (skipProvenance) {
+    return { mode: "skipped" };
+  }
+
   if (envPriv) {
     const derivedPub = crypto.createPublicKey(envPriv).export({ type: "spki", format: "pem" }).toString();
-    return { privateKeyPem: envPriv, publicKeyPem: derivedPub };
+    if (envPub) {
+      const normalizedEnvPub = crypto.createPublicKey(envPub).export({ type: "spki", format: "pem" }).toString();
+      if (normalizedEnvPub.trim() !== derivedPub.trim()) {
+        throw new Error("Configured PROVENANCE_SIGNING_PUBLIC_KEY / --public-key does not match PROVENANCE_SIGNING_PRIVATE_KEY.");
+      }
+    }
+    return { mode: "configured", privateKeyPem: envPriv, publicKeyPem: derivedPub };
   }
-  return generateEphemeralProvenanceKeyPair();
+
+  if (allowEphemeral) {
+    if (envPub) {
+      throw new Error("Cannot use --allow-ephemeral-provenance when a trusted public key is configured without PROVENANCE_SIGNING_PRIVATE_KEY.");
+    }
+    return { mode: "ephemeral", ...generateEphemeralProvenanceKeyPair() };
+  }
+
+  throw new Error(
+    "Provenance signing key required: set PROVENANCE_SIGNING_PRIVATE_KEY, or pass --skip-provenance or --allow-ephemeral-provenance.",
+  );
 }
 
 function cmdCheck(args: string[]): number {
@@ -304,19 +352,45 @@ function cmdCheck(args: string[]): number {
   const sbomPath = `${outDir.replace(/\/+$/, "")}/sbom.cdx.json`;
   const provPath = `${outDir.replace(/\/+$/, "")}/provenance.intoto.json`;
 
-  const signingKeys = resolveTrustedKeyPair(args);
+  let signing: ResolvedProvenanceSigning;
+  try {
+    signing = resolveTrustedKeyPair(args);
+  } catch (err: unknown) {
+    removeOutIfExists(provPath);
+    console.error(`✗ ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+
   cmdSbom(["--out", sbomPath]);
-  cmdProvenance(["--sbom", sbomPath, "--out", provPath], signingKeys);
-  const verifyRc = cmdVerifyProvenance(["--file", provPath], signingKeys.publicKeyPem);
-  const { passed, lockResult, depResult, secretResult } = runScans(args);
-  const scanRc = passed ? 0 : 1;
+
+  let verifyRc = 1;
+  let prov: SignedProvenanceEnvelope | undefined;
+  if (signing.mode === "skipped") {
+    removeOutIfExists(provPath);
+    console.log("ℹ Provenance signing skipped (--skip-provenance); no provenance artifact generated.");
+  } else {
+    const provRc = cmdProvenance(["--sbom", sbomPath, "--out", provPath], signing);
+    if (provRc !== 0) {
+      removeOutIfExists(provPath);
+      return 1;
+    }
+    verifyRc = cmdVerifyProvenance(["--file", provPath], signing.publicKeyPem);
+    if (verifyRc === 0) {
+      prov = JSON.parse(readRepoFile(provPath)) as SignedProvenanceEnvelope;
+    } else {
+      removeOutIfExists(provPath);
+    }
+  }
+
+  const { passed: scansPassed, lockResult, depResult, secretResult } = runScans(args);
+  const scanRc = scansPassed ? 0 : 1;
 
   const sbomRaw = readRepoFile(sbomPath);
-  const provRaw = readRepoFile(provPath);
   const sbom = JSON.parse(sbomRaw) as { components: unknown[] };
-  const prov = JSON.parse(provRaw) as SignedProvenanceEnvelope;
 
-  const allPassed = verifyRc === 0 && scanRc === 0;
+  const provenanceVerified = signing.mode !== "skipped" && verifyRc === 0;
+  const allPassed = provenanceVerified && scanRc === 0;
+  const gateRc = signing.mode === "skipped" ? scanRc : allPassed ? 0 : 1;
 
   if (evidenceOut) {
     const envelope = makeEvidenceEnvelope(
@@ -324,13 +398,15 @@ function cmdCheck(args: string[]): number {
       "scripts/supply-chain.ts check",
       {
         passed: allPassed,
+        scansPassed,
         sbomGenerated: true,
         sbomSha256: sha256(sbomRaw),
         sbomComponents: sbom.components.length,
-        provenanceSigned: true,
-        provenanceVerified: verifyRc === 0,
-        provenanceKeyId: prov.keyId,
-        provenanceDigestSha256: prov.payloadDigestSha256,
+        provenanceMode: signing.mode,
+        provenanceSigned: signing.mode !== "skipped",
+        provenanceVerified,
+        provenanceKeyId: prov?.keyId ?? null,
+        provenanceDigestSha256: prov?.payloadDigestSha256 ?? null,
         lockfilesEnforced: lockResult.valid,
         npmLockedCount: lockResult.npmChecked,
         cargoLockedCount: lockResult.cargoChecked,
@@ -345,11 +421,15 @@ function cmdCheck(args: string[]): number {
     console.log(`✓ Supply-chain evidence written to ${evidenceOut}`);
   }
 
-  if (!allPassed) {
-    console.error("✗ Supply-chain gate FAILED: resolve critical/high findings or lockfile violations.");
+  if (gateRc !== 0) {
+    console.error("✗ Supply-chain gate FAILED: resolve critical/high findings, provenance, or lockfile violations.");
     return 1;
   }
-  console.log("✓ Supply-chain provenance and security gate PASSED.");
+  console.log(
+    signing.mode === "skipped"
+      ? "✓ Supply-chain SBOM and security scans PASSED (provenance skipped)."
+      : "✓ Supply-chain provenance and security gate PASSED.",
+  );
   return 0;
 }
 

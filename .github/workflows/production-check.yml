@@ -230,8 +230,27 @@ jobs:
           npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json" || true
           npm run release:evidence -- --name npm-audit --source "npm audit --omit=dev --json" --from "$RUNNER_TEMP/npm-audit.json"
 
+      - name: Check provenance signing key availability
+        id: provenance-key
+        env:
+          PROVENANCE_SIGNING_PRIVATE_KEY: ${{ secrets.PROVENANCE_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$(printf '%s' "$PROVENANCE_SIGNING_PRIVATE_KEY" | tr -d '[:space:]')" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Generate SBOM, signed provenance & scan dependencies/secrets (DEP-03)
+        if: steps.provenance-key.outputs.configured == 'true'
+        env:
+          PROVENANCE_SIGNING_PRIVATE_KEY: ${{ secrets.PROVENANCE_SIGNING_PRIVATE_KEY }}
+          PROVENANCE_SIGNING_PUBLIC_KEY: ${{ secrets.PROVENANCE_SIGNING_PUBLIC_KEY }}
         run: npm run supply-chain:check -- --out-dir release/out --evidence-out release/evidence/supply-chain.json
+
+      - name: Generate SBOM & scan dependencies/secrets without unconfigured provenance (DEP-03)
+        if: steps.provenance-key.outputs.configured != 'true'
+        run: npm run supply-chain:check -- --skip-provenance --out-dir release/out --evidence-out release/evidence/supply-chain.json
 
       - name: Collect restore-drill evidence (BAK-01)
         run: node scripts/recovery-drill.mjs --evidence-out release/evidence/restore-drill.json
