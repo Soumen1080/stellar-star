@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { formatAddress } from "@/lib/utils";
 import { NETWORK_DISPLAY_NAME } from "@/lib/utils/constants";
 
@@ -10,6 +11,7 @@ interface WelcomeBannerProps {
 }
 
 export function WelcomeBanner({ displayName, publicKey }: WelcomeBannerProps) {
+  const demo = useDemoMode();
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -29,12 +31,12 @@ export function WelcomeBanner({ displayName, publicKey }: WelcomeBannerProps) {
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#2DD4BF]/10 border border-[#2DD4BF]/20 rounded-full text-xs font-semibold text-[#2DD4BF] mb-3">
             <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF] animate-pulse" />
-            Wallet Connected &middot; {NETWORK_DISPLAY_NAME}
+            {demo ? "Development demo" : <>Wallet Connected &middot; {NETWORK_DISPLAY_NAME}</>}
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-white mb-1">
             Welcome,{" "}
             <span className="text-[#2DD4BF]">
-              {displayName || (publicKey ? formatAddress(publicKey, 5) : "...")}
+              {demo ? "Guest" : displayName || (publicKey ? formatAddress(publicKey, 5) : "...")}
             </span>
           </h2>
           <p className="text-[#666] text-sm">Split expenses, pay with XLM, and track settlements on-chain.</p>

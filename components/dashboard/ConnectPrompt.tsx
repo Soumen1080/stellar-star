@@ -1,4 +1,5 @@
 "use client";
+import { DemoButton } from "@/components/auth/DevelopmentDemo";
 
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -59,6 +60,7 @@ export function ConnectPrompt() {
                 browser wallet to sign Stellar transactions. No account or password needed - just your keys.
               </p>
               <ConnectWalletButton className="w-full justify-center py-3 text-base rounded-2xl" />
+              <div className="mt-3 grid empty:hidden"><DemoButton /></div>
               <div className="grid grid-cols-3 gap-3 mt-6 pt-6 border-t border-[#E5E5E5]">
                 {walletBenefits.map(({ icon: Icon, label }) => (
                   <div key={label} className="text-center">

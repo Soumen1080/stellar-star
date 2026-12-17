@@ -1,4 +1,5 @@
 "use client";
+import { DemoButton } from "@/components/auth/DevelopmentDemo";
 
 import React from "react";
 import Link from "next/link";
@@ -180,7 +181,7 @@ export default function Hero() {
             <motion.div
               variants={fadeUp}
               custom={3}
-              className="flex flex-col sm:flex-row gap-3 mb-10"
+              className="flex flex-col sm:flex-row flex-wrap gap-3 mb-10"
             >
               <Button variant="primary" size="lg" asChild>
                 <Link href={isAuthenticated ? "/dashboard" : "/auth"}>
@@ -191,6 +192,7 @@ export default function Hero() {
               <Button variant="secondary" size="lg" asChild>
                 <Link href="#how-it-works">Explore the Flow</Link>
               </Button>
+              <DemoButton />
             </motion.div>
 
             {/* Social proof row */}

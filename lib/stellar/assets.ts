@@ -467,8 +467,8 @@ export function resolveAsset(
   const assetType: AssetType = native
     ? "native"
     : isAlphanum4(ref.code)
-    ? "credit_alphanum4"
-    : "credit_alphanum12";
+      ? "credit_alphanum4"
+      : "credit_alphanum12";
 
   return {
     code: ref.code,

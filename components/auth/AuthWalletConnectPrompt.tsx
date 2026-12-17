@@ -1,4 +1,5 @@
 "use client";
+import { DemoButton } from "./DevelopmentDemo";
 
 import { motion } from "framer-motion";
 import type { ElementType } from "react";
@@ -42,6 +43,7 @@ export function AuthWalletConnectPrompt({ onConnect }: AuthWalletConnectPromptPr
           <ArrowRight size={18} />
         </Button>
 
+        <div className="mt-3 grid empty:hidden"><DemoButton /></div>
         <div className="mt-8 text-center">
           <p className="text-sm text-[#888] mb-2">Don&apos;t have Freighter wallet?</p>
           <a

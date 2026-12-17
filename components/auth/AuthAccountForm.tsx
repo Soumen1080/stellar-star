@@ -1,4 +1,5 @@
 "use client";
+import { DemoButton } from "./DevelopmentDemo";
 
 import type { FormEvent } from "react";
 import { motion } from "framer-motion";
@@ -96,6 +97,7 @@ export function AuthAccountForm({
             )}
           </Button>
         </form>
+        <div className="mt-3 grid empty:hidden"><DemoButton /></div>
 
         <p className="mt-8 text-xs text-center text-[#888] leading-relaxed">
           Your wallet address is your identity. No passwords needed.

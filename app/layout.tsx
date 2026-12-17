@@ -4,6 +4,7 @@ import { Poppins } from "next/font/google";
 import "./globals.css";
 import { WalletProvider } from "@/context/WalletContext";
 import { AuthProvider } from "@/context/AuthContext";
+import { DevelopmentDemo } from "@/components/auth/DevelopmentDemo";
 import { ToastProvider } from "@/components/ui/Toast";
 import { ExpenseProvider } from "@/context/ExpenseContext";
 import { TripProvider } from "@/context/TripContext";
@@ -121,7 +122,9 @@ export default async function RootLayout({
                       <ConfigProvider>
                         <NetworkMismatchBanner />
                         <OfflineRuntime />
-                        {children}
+                        {process.env.NODE_ENV === "development" ? (
+                          <DevelopmentDemo>{children}</DevelopmentDemo>
+                        ) : children}
                         <ConsentBanner />
                         <ConsentModal />
                       </ConfigProvider>

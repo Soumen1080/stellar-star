@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { useDemoMode } from "./DevelopmentDemo";
 import { useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 
@@ -16,12 +17,15 @@ interface AuthGuardProps {
 export function AuthGuard({ children }: AuthGuardProps) {
   const { isAuthenticated, isLoading, user } = useAuth();
   const router = useRouter();
+  const demo = useDemoMode();
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
+    if (!demo && !isLoading && !isAuthenticated) {
       router.push("/auth");
     }
-  }, [isAuthenticated, isLoading, router]);
+  }, [demo, isAuthenticated, isLoading, router]);
+
+  if (demo) return <>{children}</>;
 
   if (isLoading) {
     return (

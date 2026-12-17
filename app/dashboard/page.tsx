@@ -1,6 +1,7 @@
 "use client";
 
 import { AuthGuard } from "@/components/auth/AuthGuard";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { ConnectPrompt } from "@/components/dashboard/ConnectPrompt";
 import { DashboardView } from "@/components/dashboard/DashboardView";
 import { Spinner } from "@/components/ui/Spinner";
@@ -8,6 +9,7 @@ import { useWallet } from "@/hooks/useWallet";
 
 export default function DashboardPage() {
   const { isConnected, isConnecting } = useWallet();
+  const demo = useDemoMode();
 
   if (isConnecting) {
     return (
@@ -17,7 +19,7 @@ export default function DashboardPage() {
     );
   }
 
-  if (!isConnected) {
+  if (!isConnected && !demo) {
     return <ConnectPrompt />;
   }
 
