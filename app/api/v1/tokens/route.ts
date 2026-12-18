@@ -55,14 +55,12 @@ export async function POST(request: NextRequest) {
     : ["trips:read", "expenses:read"];
   const expiresInDays = body.expires_in_days !== undefined ? Number(body.expires_in_days) : 90;
 
-  // A retry mints nothing new; it replays the token issued the first time.
-  // The response carries the raw secret, so it stays in the process-local
-  // ledger (like the token store itself) and is never written to the database.
+  // The token store and replay ledger are process-local. Only the original
+  // response carries the raw token.
   return runIdempotentMutation({
     request,
     key: idempotency.key,
     replayFields: [
-      "data.token",
       "data.tokenId",
       "data.tokenMasked",
       "data.walletAddress",

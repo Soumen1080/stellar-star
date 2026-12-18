@@ -392,7 +392,7 @@ describe("migration 0024_idempotency_retention.sql", () => {
   });
 
   it("is mirrored into supabase-setup.sql and registered", () => {
-    expect(setup).toContain("Cumulative Addition from 0024_idempotency_retention.sql (#414)");
+    expect(setup).toContain("Migration 38: 0024_idempotency_retention.sql");
     expect(setup).toContain("FUNCTION public.purge_idempotency_records(");
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "migrations", "manifest.json"), "utf8"));
     expect(manifest.migrations.map((m: { id: string }) => m.id)).toContain("0024_idempotency_retention");
@@ -415,10 +415,13 @@ describe("required routes declare replay allowlists", () => {
     expect(missing).toEqual([]);
   });
 
-  it("keeps one-time secrets out of the durable ledger", () => {
-    for (const route of ["/api/v1/tokens", "/api/v1/webhooks", "/api/invitations/create", "/api/account/delete"]) {
-      const source = fs.readFileSync(path.join(ROOT, "app", ...route.split("/").filter(Boolean), "route.ts"), "utf8");
-      expect({ route, persist: source.includes("persist: false") }).toEqual({ route, persist: true });
-    }
+  it.each([
+    ["/api/v1/tokens", "data.token"],
+    ["/api/v1/webhooks", "data.secret"],
+    ["/api/invitations/create", "inviteUrl"],
+  ])("omits the one-time secret from %s replay fields", (route, secretField) => {
+    const source = fs.readFileSync(path.join(ROOT, "app", route.slice(1), "route.ts"), "utf8");
+    const options = source.split("runIdempotentMutation({")[1].split("execute:")[0];
+    expect(options).not.toContain(`"${secretField}"`);
   });
 });

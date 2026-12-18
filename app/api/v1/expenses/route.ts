@@ -139,23 +139,27 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const expenseInput = {
+    title: String(title).trim(),
+    description: body.description ? String(body.description).trim() : undefined,
+    totalAmount: String(total_amount),
+    currency: (currency || "XLM").toUpperCase(),
+    splitMode: split_mode === "custom" ? "custom" as const : "equal" as const,
+  };
+
   const response = await runIdempotentMutation({
     request,
     client: apiIdempotencyClient(),
     key: idempotencyKey,
     replayFields: replayFieldsUnder("data", EXPENSE_REPLAY_FIELDS),
     principal: tokenPayload.walletAddress,
-    payload: body,
+    payload: { trip_id, ...expenseInput },
     format: "v1",
     execute: async () => {
       const expenseId = crypto.randomUUID();
       const expense: Expense = {
         id: expenseId,
-        title: String(title).trim(),
-        description: body.description ? String(body.description).trim() : undefined,
-        totalAmount: String(total_amount),
-        currency: (currency || "XLM").toUpperCase(),
-        splitMode: split_mode === "custom" ? "custom" : "equal",
+        ...expenseInput,
         paidByMemberId: trip.members[0]?.id || crypto.randomUUID(),
         members: trip.members,
         shares: trip.members.map((m) => ({
@@ -174,6 +178,7 @@ export async function POST(request: NextRequest) {
       enqueueWebhookEvent({
         id: created.id,
         event: "expense.created",
+        walletAddress: tokenPayload.walletAddress,
         data: {
           expense_id: created.id,
           trip_id,
@@ -182,7 +187,7 @@ export async function POST(request: NextRequest) {
           currency: created.currency,
           created_at: created.createdAt,
         },
-      });
+      }).catch(() => {});
 
       return respond({ data: created }, { status: 201 });
     },

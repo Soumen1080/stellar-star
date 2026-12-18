@@ -15,6 +15,22 @@
  * 5. Lease expiration and safe recovery for crashed workers.
  */
 
+import { NextRequest } from "next/server";
+import { POST as createExpense } from "@/app/api/v1/expenses/route";
+import { POST as createToken } from "@/app/api/v1/tokens/route";
+import { DELETE as deleteToken } from "@/app/api/v1/tokens/[id]/route";
+import { POST as deleteAccount } from "@/app/api/account/delete/route";
+import { clearSandboxData, fetchExpensesForTrip, insertTrip } from "@/lib/api/data";
+import { __resetRateLimitsForTests } from "@/lib/auth/rateLimiter";
+import { signWalletSession } from "@/lib/supabase/serverAuth";
+import * as supabase from "@/lib/supabase/server";
+import type { ServerClient } from "@/lib/supabase/server";
+import * as tokens from "@/lib/api/tokens";
+import * as webhooks from "@/lib/api/webhooks";
+import * as deletion from "@/lib/privacy/accountDeletionStateMachine";
+
+const { clearTokenStore, generateScopedToken, listTokensForWallet } = tokens;
+
 import {
   withIdempotency,
   claimIdempotencyKey,
@@ -358,5 +374,161 @@ describe("Atomic Idempotency Claims (Issue #411)", () => {
       );
       expect(claim.outcome).toBe("new_claim");
     });
+  });
+});
+
+describe("Concurrent write requests and lost responses", () => {
+  const wallet = "GDQAXCC66ZI3RLPA72TTWGI2MN6K4LH3JEM6NKXKR7LPJ3R7OYIJF5LV";
+  const otherWallet = "GBZXN7PIRZGNMHGA728RGRTDGBLRYSPI7IRNVAXQIUI46G2XST4KSDUP";
+  const retryKey = "shared-retry-key";
+
+  function request(path: string, token: string, body?: object, method = "POST", key = retryKey) {
+    return new NextRequest(`http://localhost${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": key,
+      },
+      body: body && JSON.stringify(body),
+    });
+  }
+
+  async function expectConcurrentWrite(write: () => Promise<Response>, status: number) {
+    const results = await Promise.all([write(), write()]);
+    expect(results.filter((response) => response.status === status && !response.headers.has("Idempotent-Replayed"))).toHaveLength(1);
+    for (const response of results.filter((result) => result.status !== status)) {
+      expect(response.status).toBe(409);
+      const body = await response.json();
+      expect(body.code ?? body.error?.code).toBe("IDEMPOTENCY_IN_PROGRESS");
+    }
+    return results.find((response) => response.status === status && !response.headers.has("Idempotent-Replayed"))!;
+  }
+
+  beforeEach(() => {
+    __resetIdempotencyForTests();
+    __resetRateLimitsForTests();
+    clearTokenStore();
+    clearSandboxData();
+    jest.spyOn(supabase, "isServerSupabaseConfigured").mockReturnValue(false);
+    jest.spyOn(supabase, "createServiceRoleClient").mockReturnValue(null);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("replays an expense after losing the original response and isolates callers", async () => {
+    const notify = jest.spyOn(webhooks, "enqueueWebhookEvent").mockResolvedValue(1);
+    await insertTrip({
+      id: "retry-trip", name: "Weekend", description: "", expenseIds: [],
+      createdAt: new Date().toISOString(), settled: false, createdByWallet: wallet,
+      members: [
+        { id: "owner", name: "Owner", walletAddress: wallet, role: "owner" },
+        { id: "organizer", name: "Organizer", walletAddress: otherWallet, role: "organizer" },
+      ],
+    });
+    const credential = (walletAddress: string) =>
+      generateScopedToken({ walletAddress, name: "Expenses", scopes: ["expenses:write"] }).token;
+    const firstToken = credential(wallet);
+    const secondToken = credential(otherWallet);
+    const input = { trip_id: "retry-trip", title: " Dinner ", total_amount: 20, currency: "xlm" };
+    const create = (token: string, body = input) => createExpense(request("/api/v1/expenses", token, body));
+
+    // The server completed, but the client discards the original response.
+    await expectConcurrentWrite(() => create(firstToken), 201);
+    const afterFirst = await fetchExpensesForTrip(input.trip_id, wallet);
+    expect(afterFirst.expenses).toHaveLength(1);
+    const replay = await create(firstToken, { ...input, title: "Dinner", currency: "XLM" });
+    expect(replay.status).toBe(201);
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect((await replay.json()).data.id).toBe(afterFirst.expenses[0].id);
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    const conflict = await create(firstToken, { ...input, total_amount: 25 });
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).error.code).toBe("IDEMPOTENCY_CONFLICT");
+
+    const independent = await create(secondToken);
+    expect(independent.status).toBe(201);
+    expect(independent.headers.has("Idempotent-Replayed")).toBe(false);
+    expect((await independent.json()).data.id).not.toBe(afterFirst.expenses[0].id);
+    expect((await fetchExpensesForTrip(input.trip_id, wallet)).expenses).toHaveLength(2);
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates and revokes one token per key and never replays its secret", async () => {
+    const token = signWalletSession(wallet);
+    const create = (name = "Trip integration", session = token) =>
+      createToken(request("/api/v1/tokens", session, { name }));
+    const original = await expectConcurrentWrite(() => create(), 201);
+    const first = await original.json();
+    expect(first.data.token).toMatch(/^stk_live_/);
+    const replay = await create();
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await replay.json()).toEqual({ data: expect.objectContaining({ tokenId: first.data.tokenId }) });
+    expect(await create().then((response) => response.text())).not.toContain(first.data.token);
+    expect(listTokensForWallet(wallet)).toHaveLength(1);
+
+    const conflict = await create("Different integration");
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).error.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect((await create("Trip integration", signWalletSession(otherWallet))).status).toBe(201);
+    expect(listTokensForWallet(otherWallet)).toHaveLength(1);
+
+    const revoke = jest.spyOn(tokens, "revokeToken");
+    const remove = () => deleteToken(
+      request(`/api/v1/tokens/${first.data.tokenId}`, token, undefined, "DELETE", "token-revoke-key"),
+      { params: Promise.resolve({ id: first.data.tokenId }) },
+    );
+    await expectConcurrentWrite(remove, 200);
+    expect((await remove()).headers.get("Idempotent-Replayed")).toBe("true");
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(listTokensForWallet(wallet)[0].revokedAt).toEqual(expect.any(String));
+  });
+
+  it("uses a durable receipt to replay account deletion across workers", async () => {
+    const ledger = new Map<string, Record<string, unknown>>();
+    const rpc = jest.fn(async (operation: string, args: Record<string, unknown>) => {
+      const key = `${args.p_wallet_address}:${args.p_key}`;
+      const row = ledger.get(key);
+      if (operation === "claim_idempotency_key") {
+        if (row) return { data: row, error: null };
+        ledger.set(key, { outcome: "temporarily_locked", retry_after_seconds: 1 });
+        return { data: { outcome: "new_claim" }, error: null };
+      }
+      if (operation !== "complete_idempotency_key" || !row) throw new Error(operation);
+      ledger.set(key, {
+        outcome: "completed_replay",
+        response_status: args.p_response_status,
+        response_body: args.p_response_body,
+        response_digest: args.p_response_digest,
+      });
+      return { data: null, error: null };
+    });
+    jest.mocked(supabase.isServerSupabaseConfigured).mockReturnValue(true);
+    jest.mocked(supabase.createServiceRoleClient).mockReturnValue({ rpc } as unknown as ServerClient);
+
+    const deletedAccounts = new Map<string, string>();
+    const execute = jest.spyOn(deletion, "executeAccountDeletionStateMachine").mockImplementation(async (address) => {
+      const requestId = crypto.randomUUID();
+      deletedAccounts.set(address, requestId);
+      return { success: true, state: "completed", requestId, deletedAt: "2026-12-01", notice: "Deleted." };
+    });
+    const remove = (address: string, method = "POST") =>
+      deleteAccount(request("/api/account/delete", signWalletSession(address), undefined, method));
+
+    await expectConcurrentWrite(() => remove(wallet), 200);
+    expect(execute).toHaveBeenCalledTimes(1);
+    __resetIdempotencyForTests();
+    const replay = await remove(wallet, "DELETE");
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await replay.json()).toEqual(expect.objectContaining({ state: "completed", requestId: deletedAccounts.get(wallet) }));
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(deletedAccounts.size).toBe(1);
+
+    expect((await remove(otherWallet)).status).toBe(200);
+    expect(deletedAccounts.size).toBe(2);
+    expect(ledger.size).toBe(2);
+    expect([...ledger.keys()].join(" ")).not.toContain(wallet);
   });
 });

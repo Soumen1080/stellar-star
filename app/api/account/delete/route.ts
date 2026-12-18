@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { requireIdempotencyKey, runIdempotentMutation } from "@/lib/idempotency/route";
@@ -26,15 +27,20 @@ export async function POST(request: NextRequest) {
   try {
     const client = createServiceRoleClient();
     if (!client) return NextResponse.json({ error: "Account deletion service is not configured." }, { status: 503 });
+    // Deletion purges the wallet's general-purpose ledger rows. Keep this
+    // workflow's receipt under a separate, pseudonymous principal.
+    const wallet = session.wallet_address.trim().toUpperCase();
+    const principal = createHash("sha256").update(`account-deletion:${wallet}`).digest("hex");
     return await runIdempotentMutation({
       request,
       key: idempotency.key,
-      replayFields: ["state", "deletedAt", "heldUntil", "message", "walletAddress"],
-      principal: session.wallet_address,
+      client,
+      endpoint: "account-deletion",
+      replayFields: ["success", "state", "requestId", "deletedAt", "summary", "notice"],
+      principal,
       payload: {},
-      persist: false,
       execute: async () => {
-        const result = await executeAccountDeletionStateMachine(session.wallet_address, client);
+        const result = await executeAccountDeletionStateMachine(wallet, client);
         return NextResponse.json(result, { status: result.state === "held" ? 202 : 200, headers: { "Cache-Control": "no-store" } });
       },
     });

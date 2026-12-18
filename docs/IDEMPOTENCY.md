@@ -66,10 +66,16 @@ contact data (e-mail address, push endpoint), checksums and storage internals
 are excluded. A client that needs a field the summary leaves out re-reads the
 resource.
 
-Responses that carry a one-time secret (v1 API tokens, webhook signing
-secrets, the invite URL with its join token), and the account-deletion result,
-are kept only in the process-local ledger (`persist: false`) and never reach
-the database.
+One-time API tokens, webhook signing secrets, and invitation URLs appear only
+in the original response. Both ledgers store only the public replay fields.
+Webhook and invitation creation use the durable ledger. Developer token
+changes use the same process-local lifetime as the token registry. Account
+deletion uses a durable receipt scoped to a pseudonymous deletion principal,
+so purging the wallet's general request ledger preserves the deletion receipt.
+
+Trip and expense creation can enqueue webhook deliveries. Webhook dispatch and
+the outbox worker use leased jobs and at-least-once delivery. Account deletion
+cancels pending background work and resumes recorded deletion phases.
 
 ### Retention and cleanup
 
@@ -176,12 +182,13 @@ These routes are narrow and documented. Each one is protected some other way.
 
 | Route | Methods | Kind | What protects it instead |
 | --- | --- | --- | --- |
-| `/api/recurring/run` | POST | scheduled-job | Vercel Cron with CRON_SECRET. Drafts are unique on (template_id, occurrence_date), so overlapping or repeated runs create nothing new. |
-| `/api/idempotency/cleanup` | POST | scheduled-job | Vercel Cron with CRON_SECRET. The retention sweep is batched and convergent: re-running only finds less to redact or delete. |
-| `/api/reminders/run` | POST | scheduled-job | Vercel Cron with CRON_SECRET. Each schedule's next_run_at advances after a send, and per-pair rate limits suppress duplicates. |
-| `/api/receipts/retention` | POST | scheduled-job | Vercel Cron with CRON_SECRET. Purging an already-purged receipt is a no-op. |
+| `/api/recurring/run` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. Drafts are unique on (template_id, occurrence_date), so overlapping or repeated runs create nothing new. |
+| `/api/idempotency/cleanup` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. The retention sweep is batched and convergent: re-running only finds less to redact or delete. |
+| `/api/reminders/run` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. Each schedule's next_run_at advances after a send, and per-pair rate limits suppress duplicates. |
+| `/api/receipts/retention` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. Purging an already-purged receipt is a no-op. |
 | `/api/outbox/worker` | POST | scheduled-job | CRON_SECRET-authenticated worker. Outbox rows are claimed with leases and delivered at least once by design. |
 | `/api/settlement/reconciliation-worker` | POST | scheduled-job | Cron secret or explicit staff credentials only (#415); runs are bounded and recorded, and every intent it touches is keyed by the derived settlement idempotency key. Jobs are leased (#416), so overlapping runs never process one job; enqueue dedupes per intent and requeue only moves a job out of dead_letter. |
+| `/api/settlement/reconciliation-worker/cron` | GET | scheduled-job | CRON_SECRET-only trigger for the same bounded, leased settlement worker. |
 | `/api/developer/reconciliation` | POST | scheduled-job | Re-export of POST /api/settlement/reconciliation-worker for the developer dashboard; same protection. |
 | `/api/settlement/reconcile` | POST | derived-key | Deduplicates on a server-derived key (txHash + expenseId + memberId + asset) backed by a unique constraint; also serves anonymous webhook re-syncs, which have no principal to scope a client key to. |
 | `/api/auth/verify` | POST | session | Exchanges a single-use signed challenge for a session; a replayed challenge is rejected. |
@@ -199,13 +206,13 @@ These routes are narrow and documented. Each one is protected some other way.
 | `/api/reminders/unsubscribe` | POST | naturally-idempotent | One-click e-mail unsubscribe (RFC 8058) authorized by a signed token; mail clients cannot add headers, and opting out twice converges. |
 | `/api/admin/audit/verify` | POST | operator-diagnostic | Operator audit integrity anchor check; records a verification anchor without mutating financial or user business state. |
 | `/api/admin/objects/crypto-erase` | POST | naturally-idempotent | Cryptographic erasure of a private object or key; erasing an already-erased target converges. |
-| `/api/admin/objects/rotate` | POST | operator-diagnostic | Operator key rotation control for encrypted objects; each rotation advances the key version safely. |
+| `/api/admin/objects/rotate` | POST | naturally-idempotent | Staff specifies the target key. An already-current key skips re-encryption. The route records each attempt in the audit log. |
 | `/api/csp/report` | POST | telemetry | Browser Content-Security-Policy violation report beacon; duplicates are tolerated and rate-limited by IP. |
 | `/api/expenses/[id]/receipts/intent` | POST | naturally-idempotent | Requires Idempotency-Key and passes it directly to createUploadIntent, which deduplicates upload intents in the database. |
 | `/api/ocr/worker` | POST | scheduled-job | CRON_SECRET / OCR_WORKER_SECRET authenticated worker; OCR jobs are claimed with leases and processed once. |
 | `/api/receipts/[receiptId]/ocr` | POST | naturally-idempotent | Enqueues an OCR job for a receipt; repeated calls converge on the active/existing job for that receipt. |
 | `/api/receipts/[receiptId]/ocr/review` | POST | naturally-idempotent | Marks an OCR result as human-reviewed; subsequent calls see the reviewed flag and return 409. |
-| `/api/webhooks/dispatch` | POST | scheduled-job | CRON_SECRET / WEBHOOK_DISPATCH_SECRET authenticated worker; webhook outbox deliveries are claimed with leases. |
+| `/api/webhooks/dispatch` | GET, POST | scheduled-job | CRON_SECRET / WEBHOOK_DISPATCH_SECRET authenticated worker; webhook outbox deliveries are claimed with leases. |
 
 ## Adding a mutating route
 
