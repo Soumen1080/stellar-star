@@ -112,7 +112,7 @@
     {
       "id": "BAK-01",
       "domain": "backups",
-      "title": "Recovery drill restores sampled data within the RTO and rejects tampered archives",
+      "title": "Recovery drill verifies encryption, PITR DB, object inventory, and outbox recovery within RPO/RTO and reconciles trips, receipts, audits, and jobs",
       "owner": "@sre-lead",
       "blocking": true,
       "overridable": true,
@@ -122,7 +122,16 @@
         "maxAgeDays": 7,
         "assertions": [
           { "path": "data.passed", "op": "==", "value": true },
+          { "path": "data.encryptedVerified", "op": "==", "value": true },
           { "path": "data.tamperDetected", "op": "==", "value": true },
+          { "path": "data.pitrRestored", "op": "==", "value": true },
+          { "path": "data.objectInventoryRestored", "op": "==", "value": true },
+          { "path": "data.outboxRecovered", "op": "==", "value": true },
+          { "path": "data.reconciled.trips", "op": "==", "value": true },
+          { "path": "data.reconciled.receipts", "op": "==", "value": true },
+          { "path": "data.reconciled.audits", "op": "==", "value": true },
+          { "path": "data.reconciled.jobs", "op": "==", "value": true },
+          { "path": "data.rpoMs", "op": "<=", "value": 300000 },
           { "path": "data.rtoMs", "op": "<=", "value": 1800000 }
         ]
       }
