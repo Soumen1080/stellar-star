@@ -60,6 +60,31 @@ export async function POST(request: NextRequest) {
   };
   const { url, events, description } = body;
 
+  if (typeof url !== "string" || url.trim().length === 0) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "INVALID_INPUT",
+          message: "Field 'url' must be a non-empty HTTPS URL string.",
+          status: 400,
+        },
+      },
+      { status: 400 },
+    );
+  }
+  if (events !== undefined && !Array.isArray(events)) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "INVALID_INPUT",
+          message: "Field 'events' must be an array of supported event names.",
+          status: 400,
+        },
+      },
+      { status: 400 },
+    );
+  }
+
   try {
     const response = await runIdempotentMutation({
       request,
@@ -73,25 +98,24 @@ export async function POST(request: NextRequest) {
       execute: async () => {
         const endpoint = await createDurableWebhookEndpoint({
           walletAddress: tokenPayload.walletAddress,
-          url: String(url || ""),
+          url,
           events: Array.isArray(events) ? events : ["trip.created", "expense.created", "settlement.completed"],
-          description: description ? String(description) : undefined,
+          description: description !== undefined && description !== null ? String(description) : undefined,
+        });
+        recordAuditLog({
+          timestamp: new Date().toISOString(),
+          tokenId: tokenPayload.tokenId,
+          walletAddress: tokenPayload.walletAddress,
+          method: "POST",
+          path: "/api/v1/webhooks",
+          statusCode: 201,
+          latencyMs: Date.now() - startTime,
+          ip,
+          userAgent,
+          idempotencyKey,
         });
         return NextResponse.json({ data: endpoint }, { status: 201, headers: { "Cache-Control": "no-store" } });
       },
-    });
-
-    recordAuditLog({
-      timestamp: new Date().toISOString(),
-      tokenId: tokenPayload.tokenId,
-      walletAddress: tokenPayload.walletAddress,
-      method: "POST",
-      path: "/api/v1/webhooks",
-      statusCode: response.status,
-      latencyMs: Date.now() - startTime,
-      ip,
-      userAgent,
-      idempotencyKey,
     });
 
     return response;
