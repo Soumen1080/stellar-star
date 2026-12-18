@@ -6,6 +6,19 @@
 
 BEGIN;
 
+CREATE SCHEMA stellar_migrations;
+REVOKE ALL ON SCHEMA stellar_migrations FROM PUBLIC;
+CREATE TABLE stellar_migrations.applied (
+  migration_id text PRIMARY KEY,
+  sequence integer NOT NULL UNIQUE CHECK (sequence > 0),
+  filename text NOT NULL UNIQUE,
+  version text NOT NULL,
+  sha256 text NOT NULL,
+  execution_sha256 text NOT NULL,
+  applied_at timestamptz NOT NULL DEFAULT now()
+);
+REVOKE ALL ON TABLE stellar_migrations.applied FROM PUBLIC;
+
 -- Migration 1: 0001_baseline.sql
 -- ============================================================================
 -- Stellar-star Migration 0001: Baseline Schema
@@ -455,6 +468,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0001', '0001_baseline', 'baseline_initial_checksum')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0001_baseline', 1, '0001_baseline.sql', '0001',
+  'a48fe8d52970b021d120c4eba79a0744c36c862fb8dbe71add016ea1f0de597d', '45d22716e1572c3e97d362d81b20005bc49b537d43989a67aed0820f450e6bb9');
+
 -- Migration 2: 0002_explicit_trigger_pipeline.sql
 -- ============================================================================
 -- Stellar-star Migration 0002: Explicit Trigger Pipeline
@@ -533,6 +550,10 @@ CREATE TRIGGER trg_03_trips_set_updated_at
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0002', '0002_explicit_trigger_pipeline', 'trigger_pipeline_checksum')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0002_explicit_trigger_pipeline', 2, '0002_explicit_trigger_pipeline.sql', '0002',
+  '30a718d1b36fa5c19c05260c7b1a19194e67e3252913ed15c2d13fa83bc13869', '16ce8f0961ccb1b86a3d0f2b09007e472c38c2c29ad3b776900474fd2f14a146');
 
 -- Migration 3: 0003_reconcile_drifted_schema.sql
 -- ============================================================================
@@ -1266,6 +1287,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0003', '0003_reconcile_drifted_schema', 'reconcile_drifted_schema_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0003_reconcile_drifted_schema', 3, '0003_reconcile_drifted_schema.sql', '0003',
+  'b19e67d6c9ac7fe019c0b73d274a5a0b89edf3f67cb97cc90da73c4b656b7c83', 'f66da462c488f5e2aad08714c882595e6b2f318f7553116c960027cd8e3b7a69');
+
 -- Migration 4: 0004_settlement_intents.sql
 -- ============================================================================
 -- 0004 — Durable settlement intents
@@ -1394,6 +1419,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0004', '0004_settlement_intents', 'settlement_intents_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0004_settlement_intents', 4, '0004_settlement_intents.sql', '0004',
+  '5fbc4a065249b8f41184d14ff055441ccf47015fee17259fcd23a08e9b0596de', '4b3a8cebf7274c418a204e9d4a61302e579a964ff9a587b4626df2e09dd2c4d4');
+
 -- Migration 5: 0005_freeze_expense_exchange_rate.sql
 -- ============================================================================
 -- Stellar-star Migration 0005: Freeze expense debt-defining fields
@@ -1432,6 +1461,10 @@ $fn$;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0005', '0005_freeze_expense_exchange_rate', 'freeze_expense_exchange_rate_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0005_freeze_expense_exchange_rate', 5, '0005_freeze_expense_exchange_rate.sql', '0005',
+  '10e380708e791d6edbd9e007c7fa24e3b075fb85e4af93f47d7efd8461423c23', '10e380708e791d6edbd9e007c7fa24e3b075fb85e4af93f47d7efd8461423c23');
 
 -- Migration 6: 0005_verify_trip_invite_rpc.sql
 -- ============================================================================
@@ -1575,6 +1608,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0005', '0005_verify_trip_invite_rpc', 'verify_trip_invite_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0005_verify_trip_invite_rpc', 6, '0005_verify_trip_invite_rpc.sql', '0005',
+  '1554e39fffc1a2abaaf28e79be8f8a7b0ef7c13d3bf6620203ea21226e4c2bba', '576e4cc52aabca1f15ae8f7c3fac416893f8602a37e5b55602e1d79545b3facc');
+
 -- Migration 7: 0006_settlement_request_ids.sql
 -- ============================================================================
 -- 0006 — Correlation IDs for settlement intents
@@ -1599,6 +1636,10 @@ CREATE INDEX IF NOT EXISTS settlement_intents_request_id_idx
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0006', '0006_settlement_request_ids', 'settlement_request_ids_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0006_settlement_request_ids', 7, '0006_settlement_request_ids.sql', '0006',
+  '976d172887cdab45687ecde8ed388bb7962272f01afc096a9686b9989e24a494', '488089fa488bdeabf651ca3a90a0205ee9137a56c3b6d199e395cadfd9421918');
 
 -- Migration 8: 0007_composite_query_indexes.sql
 -- ============================================================================
@@ -1686,6 +1727,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0007', '0007_composite_query_indexes', 'composite_query_indexes_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0007_composite_query_indexes', 8, '0007_composite_query_indexes.sql', '0007',
+  '3553939b991d1bb3243850385af73e1df7fbd307cf27d4b619fd30c78f86d2fa', '6c7e95c382d9057a2a7af2e12999dd3d9aab6b089201f30f052cb132782cfc10');
+
 -- Migration 9: 0007_settlement_intent_idempotency.sql
 -- ============================================================================
 -- 0007 — Enforce uniqueness for settlement intents by payment transaction
@@ -1702,6 +1747,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS settlement_intents_tx_expense_member_asset_idx
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0007', '0007_settlement_intent_idempotency', 'settlement_intent_idempotency_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0007_settlement_intent_idempotency', 9, '0007_settlement_intent_idempotency.sql', '0007',
+  '6321f3e8f6fdf9c6fa909144c5696616235f95a8b9b04ebc0824952f268030cb', '77c0c153b40cabb1c086cbffc5e9165c55e4ba8155a27bb8d71f90213997c350');
 
 -- Migration 10: 0008_expense_categories_tags_search.sql
 -- ============================================================================
@@ -1940,6 +1989,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0008', '0008_expense_categories_tags_search', 'expense_categories_tags_search_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0008_expense_categories_tags_search', 10, '0008_expense_categories_tags_search.sql', '0008',
+  '4ecfe70cbc8cd9b01208cde2a38322cb9b25f5aaa88b65a2b583bb570b55257b', 'cc94aaec481deb2852f70ac686a6d1c28cc97da85e6f53faad86ead4b02bc053');
 
 -- Migration 11: 0008_trip_templates.sql
 -- ============================================================================
@@ -2264,6 +2317,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0008', '0008_trip_templates', 'trip_templates_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0008_trip_templates', 11, '0008_trip_templates.sql', '0008',
+  '3b47b6954d1ed96ef9d5a4524532fd1e9f3c200257b0dca132503d8b71717ccd', '32b13593dffb4777423017d129ff7322d5bd943d43e2c7879eac408bff1c035c');
 
 -- Migration 12: 0009_contacts_member_profiles.sql
 -- ============================================================================
@@ -2671,6 +2728,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0009', '0009_contacts_member_profiles', 'contacts_member_profiles_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0009_contacts_member_profiles', 12, '0009_contacts_member_profiles.sql', '0009',
+  '0dcf54b4ac44ba607d3cdfa4e049d781aabd65b0e85b04d262c56f53e9028b11', 'eaf030fa0e66b0326ac224d34bbd9e5b35cea746d6760f4d7e615c1de51b0a5d');
+
 -- Migration 13: 0009_expense_receipts.sql
 -- ============================================================================
 -- Stellar-star Migration 0009: Receipt attachments with private storage
@@ -2776,6 +2837,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0009', '0009_expense_receipts', 'expense_receipts_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0009_expense_receipts', 13, '0009_expense_receipts.sql', '0009',
+  '14f5354373c5d4849c321a0ab5553e5370aaca9417effc5075f063a3dc14420d', 'b1d0d53fe99658c9e7c256d49085b6aa2a15f4f037f186d5ec2bbaf0067f252c');
+
 -- Migration 14: 0010_fx_quote_provenance.sql
 -- ============================================================================
 -- Stellar-star Migration 0010: Multi-currency entry & FX provenance (#323)
@@ -2838,6 +2903,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0010', '0010_fx_quote_provenance', 'fx_quote_provenance_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0010_fx_quote_provenance', 14, '0010_fx_quote_provenance.sql', '0010',
+  'b6a6bf53d051552c87608891d165231713aa13ffa41d7a8c5483e41eab42481b', '9feb4dc8f13d4b48806fea0b3aa20d531aa726f40fc3a5cbfe3fcdf68de8fc31');
 
 -- Migration 15: 0010_recurring_expenses.sql
 -- ============================================================================
@@ -3057,6 +3126,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0010', '0010_recurring_expenses', 'recurring_expenses_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0010_recurring_expenses', 15, '0010_recurring_expenses.sql', '0010',
+  '2368e4a3d1142440864b10a5745b231156ec0f67571814850f47681a6573e88e', '15155537a972e5d9a9a6fceabdb07545c1a8ecb2c3b472ec019318b5c8363c25');
+
 -- Migration 16: 0011_export_audit_events.sql
 -- ============================================================================
 -- Stellar-star Migration 0011: Export audit log (#324)
@@ -3105,6 +3178,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0011', '0011_export_audit_events', 'export_audit_events_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0011_export_audit_events', 16, '0011_export_audit_events.sql', '0011',
+  'cbd2b99a5add557061f6c4d0226faef1a7c06f4d534dd508330eaab70a9335ad', '9979cf2c74e11322e1ca1cc238669ee19ae990ec9839c17d070ce07a462e51ba');
 
 -- Migration 17: 0011_trip_budgets.sql
 -- ============================================================================
@@ -3210,6 +3287,10 @@ GRANT SELECT, INSERT, DELETE ON public.budget_alert_mutes TO authenticated;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0011', '0011_trip_budgets', 'trip_budgets_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0011_trip_budgets', 17, '0011_trip_budgets.sql', '0011',
+  'cffcf7517433b0202ef7d6df8ad4165cf399be7e7b01d073ebdc7eeaa2b4fadd', '0d7f8f4fb022d572bedb71bb9ca3ecfb8bbb4015ec27dccf1039a5baba78320e');
 
 -- Migration 18: 0012_security_review_hardening.sql
 -- ============================================================================
@@ -3709,6 +3790,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0012', '0012_security_review_hardening', 'sec_hardening_309_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0012_security_review_hardening', 18, '0012_security_review_hardening.sql', '0012',
+  '24fad74f02b3f9726e52678e58ab9ee1010d35451636b7dd039ade0219e580d0', 'e06bbb6a77d4c717d2abc58beeeec96ed6df94ba64adb3bca662c08f1b4dd4ea');
+
 -- Migration 19: 0012_share_installments.sql
 -- ============================================================================
 -- Stellar-star Migration 0012: Partial settlement installments (issue #325)
@@ -3864,6 +3949,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0012', '0012_share_installments', 'share_installments_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0012_share_installments', 19, '0012_share_installments.sql', '0012',
+  'eedf39ed2c8543059cc8ddd3f044414baf8f7a2ae76221f840bc37270335ab0e', '3a1f7a92405299c1733d4c42149bbabe3f5aa891ee9dbab87ea3f359fb53c79c');
 
 -- Migration 20: 0013_payment_reminders.sql
 -- ============================================================================
@@ -4039,6 +4128,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0013', '0013_payment_reminders', 'payment_reminders_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0013_payment_reminders', 20, '0013_payment_reminders.sql', '0013',
+  '3a3f311dde4223287207473aa4c5ab4b3dd302340a3dad8de3afa85fce698d62', '950202f058453e535b30e31654550e09acd6981dcb8ef5e5afe5ec8a143c3c43');
+
 -- Migration 21: 0013_privacy_retention_deletion.sql
 -- ============================================================================
 -- Migration 0013: Privacy, Data Retention & Account Deletion (#310)
@@ -4153,6 +4246,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0013', '0013_privacy_retention_deletion', 'privacy_retention_310_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0013_privacy_retention_deletion', 21, '0013_privacy_retention_deletion.sql', '0013',
+  '9cd6fdcb09331af21987c8b46790882753d7ec6bc04eb17e8cae701939545f1c', '8bf6eea28d8cef039013d01c0d65b75be5e30e030d80c16e2dcbc0d8ae895acf');
+
 -- Migration 22: 0014_idempotency_records.sql
 -- ============================================================================
 -- Migration 0014: Idempotency Keys for Money-Adjacent Mutations (#312)
@@ -4205,6 +4302,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.idempotency_records TO authentica
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0014', '0014_idempotency_records', 'idempotency_records_312_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0014_idempotency_records', 22, '0014_idempotency_records.sql', '0014',
+  'd4a9e6252f3dcdb7c248a141ec049bcc1f579100919b427b5cdac6d7ce503914', '9b34dfecb5d5b45c2d8aad24867e4e0b4d771535a1da766fbf4a6719ef4c053e');
 
 -- Migration 23: 0014_settlement_proposals.sql
 -- ============================================================================
@@ -4366,6 +4467,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0014', '0014_settlement_proposals', 'settlement_proposals_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0014_settlement_proposals', 23, '0014_settlement_proposals.sql', '0014',
+  '433de44a0b83e3e8537187929fbd668d0923031ed60393278da3ee22b8fbed9a', 'd78dcb842260a3e2fc8d046bc3fd0c180ce37e8a84aa23a662af738837910732');
+
 -- Migration 24: 0015_travel_workspace.sql
 -- ============================================================================
 -- Stellar-star Migration 0015: Travel workspace (#342)
@@ -4391,6 +4496,10 @@ END $migrate$;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0015', '0015_travel_workspace', 'travel_workspace_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0015_travel_workspace', 24, '0015_travel_workspace.sql', '0015',
+  'a69f483648f9d81a33fa3637313f5622be46ec1a269e13b4b433317510605788', '9f1e436fac3d794bafb02bfddbcb0cdf4fff5db50f899db942251e65a7bf8de0');
 
 -- Migration 25: 0016_trip_roles_and_permissions.sql
 -- ============================================================================
@@ -5108,6 +5217,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0016', '0016_trip_roles_and_permissions', 'trip_roles_permissions_v2')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0016_trip_roles_and_permissions', 25, '0016_trip_roles_and_permissions.sql', '0016',
+  'edd4d58c8b2fb77c463437a201c39d7c18d773449b9f2b6bfb425bcc71bdc1b8', 'e3823d33f30fa0df6cc8285a2444ebc809f75a21b412c1c599ae6bdad9c04ea4');
 
 -- Migration 26: 0017_receipt_capture_prerequisites.sql
 -- Issue #340: replay receipt/form prerequisites under a unique migration version.
@@ -6966,6 +7079,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0016', '0016_trip_roles_and_permissions', 'trip_roles_permissions_v2')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0017_receipt_capture_prerequisites', 26, '0017_receipt_capture_prerequisites.sql', '0017',
+  '10a6ed0248bbd993f2d44fe6d600685cb6b53a40604bb53fd46ba58baf9df8ea', '01ea7d010df7e2c1ee909e28cace39456a88760092c95ab086047e1c45678a0d');
+
 -- Migration 27: 0018_expense_disputes.sql
 -- #329 Disputes are off-chain review state. They never rewrite expenses,
 -- installments, transaction hashes, or contract events.
@@ -7119,6 +7236,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0018', '0018_expense_disputes', 'expense_disputes_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0018_expense_disputes', 27, '0018_expense_disputes.sql', '0018',
+  'ff7733c62b107e33ca80a9876b7dff80e19038740e09075e4ac8b36834aeb5a3', 'ea856e5d0b800b41ab5ac161e8a7daa00bd3183c10e2cb7b3713ee2e0aa32539');
+
 -- Migration 28: 0018_path_quote_metadata.sql
 ALTER TABLE public.settlement_intents
   ADD COLUMN IF NOT EXISTS quote_metadata JSONB;
@@ -7126,6 +7247,10 @@ ALTER TABLE public.settlement_intents
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0018', '0018_path_quote_metadata', 'path_quote_metadata_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0018_path_quote_metadata', 28, '0018_path_quote_metadata.sql', '0018',
+  'eebc4a413bae01f5f3f2588e1e3568a90ac65c75195f9364ce2a4f27a4ef4c9c', 'a20cf23b3002360dcd93cf6c2bf662c88c3ac3ba7711ca622d650ffffb45c1e7');
 
 -- Migration 29: 0018_support_console_and_audit.sql
 -- ============================================================================
@@ -7213,6 +7338,10 @@ GRANT SELECT, INSERT, UPDATE ON public.support_corrective_actions TO authenticat
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0018', '0018_support_console_and_audit', 'support_console_and_audit_314_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0018_support_console_and_audit', 29, '0018_support_console_and_audit.sql', '0018',
+  'b9d293a176be4d690f7a4d9a6b270d04345ebc360b15be280e43c1d1c5cc2d8f', '28ef7ab02b99aea4fd828a823d05cb904eec77f137cc1fd8d6a4a21167aae63a');
 
 -- Migration 30: 0019_expense_corrections_and_voids.sql
 -- 0019_expense_corrections_and_voids.sql
@@ -7514,6 +7643,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0019', '0019_expense_corrections_and_voids', 'expense_corrections_and_voids_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0019_expense_corrections_and_voids', 30, '0019_expense_corrections_and_voids.sql', '0019',
+  '74706571b292e1cfb56a123654299fc63bae103cd924c81ea998bbc463b8121e', 'ebb6cf895c7378e7c73a95542e577038782220ed2cc302d0eab31af83f9dc8ff');
 
 -- Migration 31: 0019_shared_household_coordination.sql
 -- Shared household coordination is a trip-scoped prototype. Chores and their
@@ -7856,6 +7989,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0019', '0019_shared_household_coordination', 'household_coordination_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0019_shared_household_coordination', 31, '0019_shared_household_coordination.sql', '0019',
+  'a4b4eeb9594d789843d3467f00e0ac45c7ba8d704bda5966d91515033884385a', 'c1c033f7b2ea08b3b4c816ba8ce4abe188a5a6b42dab41e188c6ca4f8bdeb687');
+
 -- Migration 32: 0020_onchain_reconciliation_worker.sql
 -- ============================================================================
 -- Migration 0020: Automated On-Chain Reconciliation Worker (#313)
@@ -7970,6 +8107,10 @@ GRANT SELECT, INSERT, UPDATE ON public.reconciliation_queue TO authenticated;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0020', '0020_onchain_reconciliation_worker', 'onchain_reconciliation_worker_313_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0020_onchain_reconciliation_worker', 32, '0020_onchain_reconciliation_worker.sql', '0020',
+  'e6ce800d2b9e349cfdafbdf757d912ff89931c557ef58e96e91d555335e68f18', '44952a422e4dabe7ea5035b68345a119f961e0a0996e5b46ae1fb5b47274ad85');
 
 -- Migration 33: 0021_immutable_migration_identity.sql
 -- ============================================================================
@@ -8108,6 +8249,10 @@ $$;
 INSERT INTO public.schema_migrations (version, name, checksum, migration_id, sequence, manifest_checksum)
 VALUES ('0021', '0021_immutable_migration_identity', 'immutable_migration_identity_v1', '0021_immutable_migration_identity', 33, 'immutable_migration_identity_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0021_immutable_migration_identity', 33, '0021_immutable_migration_identity.sql', '0021',
+  '206025f196f949effdfe715bcaaee5c0331661f4c307904a4dd233033aeeb36b', 'b7916e9c28fb85b653f5194b5420cbb3e9ce35334937123cb505c908cc913cac');
 
 -- Migration 34: 0021_database_deadlines_and_query_budgets.sql
 -- ============================================================================
@@ -8276,6 +8421,10 @@ GRANT SELECT, INSERT ON public.database_query_traces TO authenticated;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0021', '0021_database_deadlines_and_query_budgets', 'db_deadlines_query_budgets_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0021_database_deadlines_and_query_budgets', 34, '0021_database_deadlines_and_query_budgets.sql', '0021',
+  'bddbc868d191293e7d5ae92415fbe0b89a8449ebca70afe468ae034731cf9c93', 'd75983e0dae1a2e58ebc96e12fecfbda411928cb1eec43a539edef60290b4940');
 
 -- Migration 35: 0021_partition_high_volume_operational_data.sql
 -- Migration: 0021_partition_high_volume_operational_data.sql
@@ -8691,6 +8840,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0021', '0021_partition_high_volume_operational_data', 'partition_high_volume_operational_data_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0021_partition_high_volume_operational_data', 35, '0021_partition_high_volume_operational_data.sql', '0021',
+  'dc4be59361d16700715ac11441ce690f968c69d4218a43aa6ea971ada3dbf905', 'c7baa14a79acfe7c1358589846b0441c9ef1ae1d16296a786707672ee63fec72');
+
 -- Migration 36: 0022_transactional_outbox.sql
 -- ============================================================================
 -- Migration 0022: Transactional Outbox Pattern (#425 / Issue 017)
@@ -8994,6 +9147,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0022', '0022_transactional_outbox', 'transactional_outbox_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0022_transactional_outbox', 36, '0022_transactional_outbox.sql', '0022',
+  'c7c779d75c77d6bc0bf30311372e1f06df782591aa87be50adbab9cb1105fd26', 'c36d22065d86d856dda15f30546a187eac24eb1aa7b3ea1b3b4e8b1d4efbbc7f');
+
 -- Migration 37: 0023_atomic_idempotency_claims.sql
 -- ============================================================================
 -- Migration 0023: Atomic Idempotency Claims and Lease Management (#411)
@@ -9186,6 +9343,10 @@ GRANT EXECUTE ON FUNCTION public.release_idempotency_key TO authenticated, servi
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0023', '0023_atomic_idempotency_claims', 'atomic_idempotency_claims_411_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0023_atomic_idempotency_claims', 37, '0023_atomic_idempotency_claims.sql', '0023',
+  '0a283c68ac09bfcf633dc1408ccc2dacf2865986fb49457fedb2fadbf54815df', '4507a53dc9fc2b2301550a8b3d3d1f136663c07242dba56ed5cfecd510881cd5');
 
 -- Migration 38: 0024_idempotency_retention.sql
 -- ============================================================================
@@ -9559,6 +9720,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0024', '0024_idempotency_retention', 'idempotency_retention_414_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0024_idempotency_retention', 38, '0024_idempotency_retention.sql', '0024',
+  'f256658f5621879ad77bc178cb961bbd77902d0c097fde9778f4b42a2c2ae2f7', '764562867b222a097e86f1518903351882edbccbb4c0da0572ad70b4d4278552');
+
 -- Migration 39: 0025_reconciliation_worker_runs.sql
 -- ============================================================================
 -- Migration 0025: Reconciliation worker run log (#415)
@@ -9613,6 +9778,10 @@ GRANT SELECT, INSERT ON public.reconciliation_worker_runs TO service_role;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0025', '0025_reconciliation_worker_runs', 'reconciliation_worker_runs_415_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0025_reconciliation_worker_runs', 39, '0025_reconciliation_worker_runs.sql', '0025',
+  '73042ae658b07f0fc6cfdc4d7780382df7d6bc1f3178b65e6b4e49ee47d69c3d', 'f7981862685ea5be7ceebbc02a85f7032b077939bfd14d5fdbfc3bb45a8d9946');
 
 -- Migration 40: 0026_batch_trip_permissions.sql
 -- ============================================================================
@@ -9699,6 +9868,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0026', '0026_batch_trip_permissions', 'batch_trip_permissions_417_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0026_batch_trip_permissions', 40, '0026_batch_trip_permissions.sql', '0026',
+  'ad43df4ccc7f5b95ccb900668401d7080269ff816982fccb895208f73fcc4db0', '7d7fb9c4aab4f32eef72a63907634ba46d9944d3bc1b684dc6d2ef5ba7b5f5bc');
 
 -- Migration 41: 0026_reconciliation_leased_queue.sql
 -- ============================================================================
@@ -10149,6 +10322,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0026', '0026_reconciliation_leased_queue', 'reconciliation_leased_queue_416_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0026_reconciliation_leased_queue', 41, '0026_reconciliation_leased_queue.sql', '0026',
+  'b0fa1f8f3712141e6ed3ac133e8f80201df4714efc780e29f51e63b16e0143d8', '0e69c6ab5f5cb64bb0c8034dc98c34ed18ffd7910278fd8ca5bbd5387b009099');
+
 -- Migration 42: 0027_keyset_pagination_indexes.sql
 -- ============================================================================
 -- Migration 0027: Keyset pagination indexes (#449)
@@ -10176,6 +10353,10 @@ CREATE INDEX IF NOT EXISTS idx_trips_created_at_id
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0027', '0027_keyset_pagination_indexes', 'keyset_pagination_indexes_449_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0027_keyset_pagination_indexes', 42, '0027_keyset_pagination_indexes.sql', '0027',
+  '6d8cc35d3d2499d468711bf8346cf45a2ec8d8efe309c6ab2aa15e72996b41cf', 'a95a52d6c69a64d9fc1ac32f4d5a1f492bc79bdd84c5a16cf77e3c5c585cef24');
 
 -- Migration 43: 0028_indexed_expense_search.sql
 -- ============================================================================
@@ -10489,6 +10670,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0028', '0028_indexed_expense_search', 'indexed_expense_search_450_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0028_indexed_expense_search', 43, '0028_indexed_expense_search.sql', '0028',
+  '9feb416fd866e845414e822ddf38e84e8f371c040c8e949e9f0e1b5973325b26', '42e0e75b94377d37e9354fa0c79594a7569c150a72a1a6e1bef3eaa3164a73fc');
+
 -- Migration 44: 0029_ocr_queue_and_quotas.sql
 -- ============================================================================
 -- Stellar-star Migration 0029: OCR queue with per-user/trip quotas (#452)
@@ -10729,6 +10914,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0029', '0029_ocr_queue_and_quotas', 'ocr_queue_quotas_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0029_ocr_queue_and_quotas', 44, '0029_ocr_queue_and_quotas.sql', '0029',
+  '4f5e41980cd3c0eaf1ee73534cae08594cc444729e253b22dddd9df0d733cd30', 'c3e2f59f931a7140505d36d1c0e6de240a4d7e83f072bef2a1a792e78ca07e6f');
+
 -- Migration 45: 0030_receipt_quarantine_and_scan.sql
 -- ============================================================================
 -- Stellar-star Migration 0030: Receipt quarantine, scan, and upload intents (#451)
@@ -10885,6 +11074,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0030', '0030_receipt_quarantine_and_scan', 'receipt_quarantine_scan_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0030_receipt_quarantine_and_scan', 45, '0030_receipt_quarantine_and_scan.sql', '0030',
+  '6ba0c0cf2af856b765a5c45a5d019117cbde3287d8719393f4cfdbac7fa76f2b', '50b56a58d469a6c52769d0c6c07c8ca669d8eb91e430c30aeb3cd9a3e99f9a28');
+
 -- Migration 46: 0019_force_row_level_security.sql
 -- Force RLS for every application table already provisioned in public. New
 -- tables are checked by scripts/postgres-rls-check.sql in the PostgreSQL CI job.
@@ -10929,6 +11122,10 @@ $rls$;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0019', '0019_force_row_level_security', 'force_rls_all_public_tables_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0019_force_row_level_security', 46, '0019_force_row_level_security.sql', '0019',
+  'e6c817522113cd8bdaaf67e79f290106261ff689ea9ca60fdd3293abf3f05561', '6d9fefae8f6a7b50776102f17212743406e1844ae4b8fb59735ea75c0d30e8f2');
 
 -- Migration 47: 0019_trip_chore_coordination.sql
 -- ============================================================================
@@ -11159,6 +11356,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0019', '0019_trip_chore_coordination', 'trip_chore_coordination_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0019_trip_chore_coordination', 47, '0019_trip_chore_coordination.sql', '0019',
+  '5c36161ef229d16668cf19166efe75e5530774618889a8fa7df5db15aaf1cb19', '77be1d90111e366cefe2090b083a03abe0d7bcd72eb5d8fac7282e713a2e191e');
 
 -- Migration 48: 0020_tenant_quotas.sql
 -- ============================================================================
@@ -11405,6 +11606,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0020', '0020_tenant_quotas', 'atomic_tenant_quota_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0020_tenant_quotas', 48, '0020_tenant_quotas.sql', '0020',
+  '76f30c071b089fe54c22bf85a5a2d67c8402b323baff449f1bc50845ef70bb3e', '5bdc2793de2f07d693318018ae2ab4d1ad5df9d176b30cbdee033c25d9454272');
+
 -- Migration 49: 0019_durable_webhook_delivery.sql
 -- Durable, bounded webhook delivery. Endpoint secrets stay server-side and
 -- delivery rows are unique per endpoint/event so re-enqueueing is harmless.
@@ -11489,6 +11694,10 @@ GRANT EXECUTE ON FUNCTION public.record_webhook_failure(UUID) TO service_role;
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0019', '0019_durable_webhook_delivery', 'durable_webhooks_476_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0019_durable_webhook_delivery', 49, '0019_durable_webhook_delivery.sql', '0019',
+  '4ffb1d24e9bbed2c83ccc5bcdf2bb8f0bd22d764fb1ed2e9b2c511d739812587', '8bda5f93df03d80ec38d39df61ae525e3a23466e06cb5af3e71e066872f82f74');
 
 -- Migration 50: 0031_private_object_encryption_and_rotation.sql
 -- ============================================================================
@@ -11638,6 +11847,10 @@ INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0031', '0031_private_object_encryption_and_rotation', 'private_object_encryption_and_rotation_v1')
 ON CONFLICT (version) DO NOTHING;
 
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0031_private_object_encryption_and_rotation', 50, '0031_private_object_encryption_and_rotation.sql', '0031',
+  '0c86bbc672c09d6819fe754518f13acc1ed757a45e3c03283db95dfd16239682', '35f5384381249becb290a6cf9ef30aa7d62baf7619a96f1019848e080baf6e2e');
+
 -- Migration 51: 0032_tamper_evident_privileged_audits.sql
 -- ============================================================================
 -- Stellar-Star Migration 0032: Tamper-Evident Privileged Audit Logs (#455)
@@ -11742,6 +11955,10 @@ NOTIFY pgrst, 'reload schema';
 INSERT INTO public.schema_migrations (version, name, checksum)
 VALUES ('0032', '0032_tamper_evident_privileged_audits', 'tamper_evident_audits_v1')
 ON CONFLICT (version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0032_tamper_evident_privileged_audits', 51, '0032_tamper_evident_privileged_audits.sql', '0032',
+  'ebb235e65096441802b5dcd8a438dc176196f93ca941159280e01e5ffae8a117', 'dce05ed4a6f7aea0c9f98e4d1a4dfc22ffcdc4c03fadbf63130c13b587164f2a');
 
 -- Migration 52: 0020_account_deletion_state_machine.sql
 -- ============================================================================
@@ -11915,6 +12132,10 @@ REVOKE ALL ON FUNCTION public.begin_account_deletion(TEXT), public.record_accoun
 GRANT EXECUTE ON FUNCTION public.begin_account_deletion(TEXT), public.record_account_deletion_step(UUID,TEXT,JSONB,BOOLEAN), public.fail_account_deletion(UUID), public.cancel_account_background_work(TEXT), public.anonymize_account_lawful_logs(TEXT) TO service_role;
 
 INSERT INTO public.schema_migrations(version,name,checksum) VALUES ('0020','0020_account_deletion_state_machine','account_deletion_478_v1') ON CONFLICT(version) DO NOTHING;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0020_account_deletion_state_machine', 52, '0020_account_deletion_state_machine.sql', '0020',
+  '4a9e5120e1457f4f4812c8f4ad82b9320b98924ccaba0f5714c77ae7c40a824c', 'd78dba9b3148090199bf1e7ef8fed4d204c1474613741942fb2506ca9068d740');
 
 -- Migration 53: 0021_immutable_financial_transitions.sql
 -- ============================================================================
@@ -12165,6 +12386,10 @@ INSERT INTO public.schema_migrations(version,name,checksum)
 VALUES('0021','0021_immutable_financial_transitions','immutable_finance_479_v1')
 ON CONFLICT(version) DO NOTHING;
 NOTIFY pgrst,'reload schema';
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0021_immutable_financial_transitions', 53, '0021_immutable_financial_transitions.sql', '0021',
+  '1233b082d91b8ba6930848b3fd2bd0cade467b863e0aa327b61c637950b8ddff', '2b8e22e3dfe0df1fb875003457c50f2bfcea027a7b473f134e6545df5ea41097');
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

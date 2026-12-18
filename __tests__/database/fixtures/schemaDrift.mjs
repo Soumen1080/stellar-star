@@ -4,7 +4,7 @@ import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { fileURLToPath } from "node:url";
-import { migrationSql, validateMigrationManifest } from "../../../scripts/migrate.mjs";
+import { migrateDatabase, validateMigrationManifest } from "../../../scripts/migrate.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const setupPath = path.join(root, "supabase-setup.sql");
@@ -141,22 +141,21 @@ try {
   await fresh.exec(sampleRecords);
 
   const introducedBy = new Map();
-  let upgradedSchema = await describeSchema(upgraded);
-  for (const [index, migration] of migrations.entries()) {
-    try {
-      await upgraded.exec(migrationSql(migration, sources[index].replace(/\r\n/g, "\n")));
-    } catch (cause) {
-      throw new Error(`Upgrade failed at ${migration.filename}`, { cause });
+  const earlierRelease = "0023_atomic_idempotency_claims";
+  const onApplied = async entry => {
+    const schema = await describeSchema(upgraded);
+    for (const object of schema.keys()) {
+      if (!introducedBy.has(object)) introducedBy.set(object, entry.filename);
     }
-    // Representative pre-retention, pre-lease release.
-    if (migration.filename === "0023_atomic_idempotency_claims.sql") {
-      await upgraded.exec(sampleRecords);
-    }
-    upgradedSchema = await describeSchema(upgraded);
-    for (const object of upgradedSchema.keys()) {
-      if (!introducedBy.has(object)) introducedBy.set(object, migration.filename);
-    }
-  }
+  };
+  const dir = path.join(root, "migrations");
+  await migrateDatabase(upgraded, dir, { through: earlierRelease, onApplied });
+  await upgraded.exec(sampleRecords);
+  await migrateDatabase(upgraded, dir, { onApplied });
+  const upgradedSchema = await describeSchema(upgraded);
+  const ledgerQuery = `SELECT migration_id, sequence, filename, version, sha256, execution_sha256
+    FROM stellar_migrations.applied ORDER BY sequence`;
+  assert.deepEqual((await fresh.query(ledgerQuery)).rows, (await upgraded.query(ledgerQuery)).rows);
 
   const freshSchema = await describeSchema(fresh);
   const objects = [...new Set([...freshSchema.keys(), ...upgradedSchema.keys()])].sort();

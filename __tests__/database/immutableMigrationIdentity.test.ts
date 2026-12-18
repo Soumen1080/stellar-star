@@ -11,6 +11,7 @@
  */
 
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import crypto from "node:crypto";
 
@@ -182,8 +183,10 @@ describe("Migration Runner Manifest Verification", () => {
   const runnerContent = fs.readFileSync(path.join(ROOT, "scripts/migrate.mjs"), "utf8");
 
   it("runner supports --verify-manifest option", () => {
-    expect(runnerContent).toContain("--verify-manifest");
-    expect(runnerContent).toContain("validateMigrationManifest");
+    const output = execFileSync(process.execPath, ["scripts/migrate.mjs", "--verify-manifest"], {
+      cwd: ROOT, encoding: "utf8",
+    });
+    expect(output).toMatch(/Verified \d+ immutable migrations/);
   });
 
   it("runner checks for duplicate IDs, missing files, untracked files, and checksum tampering", () => {
@@ -195,6 +198,6 @@ describe("Migration Runner Manifest Verification", () => {
 
   it("runner applies migrations in sequence order from manifest", () => {
     expect(runnerContent).toContain("entry.sequence");
-    expect(runnerContent).toContain("record_migration_v2");
+    expect(runnerContent).toContain("recordMigrationSql");
   });
 });

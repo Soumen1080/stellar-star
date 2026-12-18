@@ -1,147 +1,88 @@
 #!/usr/bin/env node
-/**
- * scripts/migrate.mjs
- *
- * Stellar-star Database Migration Engine (#422: Immutable Migration Identity).
- *
- * Usage:
- *   node scripts/migrate.mjs                   # Apply pending migrations
- *   node scripts/migrate.mjs --status          # View migration status & immutable ledger
- *   node scripts/migrate.mjs --verify-manifest # Validate manifest integrity & checksums
- *   node scripts/migrate.mjs --check           # Verify remote DB matches manifest & code
- */
-
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
-const ROOT = path.resolve(import.meta.dirname, "..");
-const MIGRATIONS_DIR = path.join(ROOT, "migrations");
-const MANIFEST_PATH = path.join(MIGRATIONS_DIR, "manifest.json");
+const root = fileURLToPath(new URL("../", import.meta.url));
+const migrationsDir = path.join(root, "migrations");
 
-// ─── Colors ───────────────────────────────────────────────────────────────────
-
-const GREEN = "\x1b[32m";
-const RED = "\x1b[31m";
-const YELLOW = "\x1b[33m";
-const CYAN = "\x1b[36m";
-const DIM = "\x1b[2m";
-const BOLD = "\x1b[1m";
-const RESET = "\x1b[0m";
-
-// ─── Env Loading ──────────────────────────────────────────────────────────────
-
-function loadEnv() {
-  const env = {};
-  for (const file of [".env", ".env.local"]) {
-    const filePath = path.join(ROOT, file);
-    if (!fs.existsSync(filePath)) continue;
-
-    for (const line of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-
-      const eq = trimmed.indexOf("=");
-      if (eq === -1) continue;
-
-      const key = trimmed.slice(0, eq).trim();
-      let value = trimmed.slice(eq + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      env[key] = value;
-    }
-  }
-  return { ...env, ...process.env };
-}
-
-// ─── Manifest Validation ──────────────────────────────────────────────────────
-
-/**
- * Validates migrations/manifest.json against local files to guarantee:
- *  1. Every migration has a unique immutable identity and sequence number.
- *  2. Sequence order is strictly monotonically increasing without gaps.
- *  3. Every file on disk has a manifest entry, and vice-versa.
- *  4. SHA-256 checksums match local content, detecting edits to applied history.
- */
-export function validateMigrationManifest() {
-  if (!fs.existsSync(MANIFEST_PATH)) {
-    return { valid: false, errors: ["Missing migrations/manifest.json manifest file."] };
-  }
-
+export function validateMigrationManifest(dir = migrationsDir) {
   let manifest;
+  let fileNames;
   try {
-    manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
-  } catch (err) {
-    return { valid: false, errors: [`Failed to parse migrations/manifest.json: ${err.message}`] };
+    manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+    fileNames = fs.readdirSync(dir, { withFileTypes: true })
+      .filter(file => file.isFile() && file.name.endsWith(".sql"))
+      .map(file => file.name);
+  } catch (error) {
+    return { valid: false, errors: [`Open or restore migrations/manifest.json and its SQL directory. ${error.message}`] };
+  }
+  if (!Array.isArray(manifest?.migrations) || manifest.migrations.length === 0) {
+    return { valid: false, errors: ["Declare the complete ordered migrations array in migrations/manifest.json."] };
   }
 
   const errors = [];
-  const entries = manifest.migrations || [];
-
-  if (entries.length === 0) {
-    errors.push("migrations/manifest.json has no migration entries.");
+  const migrations = [];
+  const entries = manifest.migrations;
+  const files = new Set(fileNames);
+  const seenFiles = new Set();
+  const seenIds = new Map();
+  if (manifest.totalMigrations !== entries.length || manifest.totalMigrations !== files.size) {
+    errors.push(`totalMigrations is ${manifest.totalMigrations}; the manifest lists ${entries.length} entries and disk has ${files.size} SQL files. Restore missing files or list new files, then set totalMigrations to that count.`);
   }
 
-  const seenIds = new Set();
-  const seenSequences = new Set();
-  const manifestFiles = new Set();
-  let prevSequence = 0;
-
-  for (const m of entries) {
-    if (!m.id) {
-      errors.push(`Migration entry at sequence ${m.sequence} is missing required 'id'.`);
-    } else if (seenIds.has(m.id)) {
-      errors.push(`Duplicate migration id detected in manifest: '${m.id}'.`);
-    } else {
-      seenIds.add(m.id);
+  for (const [index, entry] of entries.entries()) {
+    const expected = index + 1;
+    if (!entry || typeof entry !== "object") {
+      errors.push(`Invalid migration at position ${expected}. Restore the manifest entry for this sequence.`);
+      continue;
     }
-
-    if (typeof m.sequence !== "number") {
-      errors.push(`Migration '${m.id}' has invalid sequence: ${m.sequence}.`);
-    } else if (seenSequences.has(m.sequence)) {
-      errors.push(`Duplicate sequence number in manifest: ${m.sequence} ('${m.id}').`);
-    } else {
-      seenSequences.add(m.sequence);
+    const { id, filename, name, version, sequence, checksum, sha256 } = entry;
+    const label = `'${filename}' (ID '${id}')`;
+    if (sequence !== expected) {
+      errors.push(`Migration ${label} has sequence ${sequence}; expected ${expected}. Restore the entry at sequence ${expected} and keep applied sequences fixed.`);
     }
-
-    if (m.sequence !== prevSequence + 1) {
-      errors.push(
-        `Migration sequence broken: expected ${prevSequence + 1}, got ${m.sequence} ('${m.id}').`
-      );
+    if (typeof id !== "string" || !/^[a-z0-9_-]+$/i.test(id)) {
+      errors.push(`Invalid migration ID for ${label}. Restore its original ID or assign a unique ID to the new migration.`);
+    } else if (seenIds.has(id)) {
+      errors.push(`Duplicate migration id '${id}' for '${seenIds.get(id)}' and '${filename}'. Restore the original IDs and give each new entry its own ID.`);
     }
-    prevSequence = m.sequence;
-
-    const filePath = path.join(MIGRATIONS_DIR, m.filename);
-    if (!fs.existsSync(filePath)) {
-      errors.push(`Manifest references migration file not found on disk: ${m.filename}`);
-    } else {
-      manifestFiles.add(m.filename);
-      const content = fs.readFileSync(filePath, "utf8");
-      const normalized = content.replace(/\r\n/g, "\n");
-      const currentChecksum = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
-      if (m.checksum && currentChecksum !== m.checksum) {
-        errors.push(
-          `Checksum mismatch for '${m.filename}': manifest=${m.checksum}, actual=${currentChecksum} (applied history may have been modified).`
-        );
-      }
+    seenIds.set(id, filename);
+    const fileMatch = typeof filename === "string" && /^(\d+)_[a-z0-9_-]+\.sql$/i.exec(filename);
+    if (!fileMatch || name !== filename.slice(0, -4) || version !== fileMatch[1]) {
+      errors.push(`Invalid filename, name or display version for ${label}. Use the SQL basename as name and its numeric prefix as version.`);
+      continue;
     }
-  }
-
-  // Check for untracked files on disk
-  if (fs.existsSync(MIGRATIONS_DIR)) {
-    const diskFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql"));
-    for (const file of diskFiles) {
-      if (!manifestFiles.has(file)) {
-        errors.push(`Untracked SQL file on disk not in manifest: ${file}`);
-      }
+    if (seenFiles.has(filename)) {
+      errors.push(`Duplicate migration file '${filename}'. Keep one manifest entry per SQL file.`);
+      continue;
+    }
+    seenFiles.add(filename);
+    if (!files.has(filename)) {
+      errors.push(`Migration ${label} not found on disk. Restore the original SQL file at migrations/${filename}.`);
+      continue;
+    }
+    const content = fs.readFileSync(path.join(dir, filename), "utf8").replace(/\r\n/g, "\n");
+    const digest = crypto.createHash("sha256").update(content).digest("hex");
+    if (digest !== sha256 || digest.slice(0, 16) !== checksum) {
+      errors.push(`Checksum mismatch for ${label}. Restore the original SQL and manifest checksums for released migrations, or correctly hash a new unreleased file.`);
+      continue;
+    }
+    try {
+      const sql = migrationSql(entry, content);
+      const executionSha256 = crypto.createHash("sha256").update(sql.trimEnd()).digest("hex");
+      migrations.push({ ...entry, content, sql, executionSha256 });
+    } catch (error) {
+      errors.push(error.message);
     }
   }
-
-  return { valid: errors.length === 0, errors, manifest };
+  for (const file of fileNames.filter(file => !seenFiles.has(file)).sort()) {
+    errors.push(`Untracked SQL file on disk: '${file}'. Append its manifest entry with a new ID, the next sequence, and both checksums, or move unrelated SQL outside migrations/.`);
+  }
+  return { valid: errors.length === 0, errors, manifest, migrations };
 }
 
 export function migrationSql(entry, sql) {
@@ -160,239 +101,205 @@ export function migrationSql(entry, sql) {
     "expense_id IS NOT NULL AND public.expense_has_permission(expense_id, 'receipts.manage')");
 }
 
-// ─── Local Migrations Discovery (Manifest-Powered) ────────────────────────────
+const ledger = "stellar_migrations.applied";
+const lock = "SELECT pg_advisory_xact_lock(hashtextextended('stellar-star:migrations', 0));";
 
-export function getLocalMigrations() {
-  if (fs.existsSync(MANIFEST_PATH)) {
-    try {
-      const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
-      const entries = manifest.migrations || [];
-      return entries.map((entry) => {
-        const filePath = path.join(MIGRATIONS_DIR, entry.filename);
-        const content = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
-        const normalized = content.replace(/\r\n/g, "\n");
-        const checksum = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
-        return {
-          sequence: entry.sequence,
-          id: entry.id || entry.name,
-          file: entry.filename,
-          version: entry.version || entry.filename.slice(0, 4),
-          name: entry.name || entry.filename.replace(/\.sql$/, ""),
-          filePath,
-          content,
-          checksum,
-          manifestChecksum: entry.checksum,
-          description: entry.description,
-          // Ledger registration statement using public.record_migration_v2
-          recordSql: `SELECT public.record_migration_v2('${entry.id || entry.name}', '${entry.version || entry.filename.slice(0, 4)}', '${entry.name || entry.filename.replace(/\.sql$/, "")}', '${checksum}', ${entry.sequence});`,
-        };
-      });
-    } catch {
-      // Fall through to directory reading if manifest is malformed
-    }
-  }
+export const createLedgerSql = `CREATE SCHEMA stellar_migrations;
+REVOKE ALL ON SCHEMA stellar_migrations FROM PUBLIC;
+CREATE TABLE ${ledger} (
+  migration_id text PRIMARY KEY,
+  sequence integer NOT NULL UNIQUE CHECK (sequence > 0),
+  filename text NOT NULL UNIQUE,
+  version text NOT NULL,
+  sha256 text NOT NULL,
+  execution_sha256 text NOT NULL,
+  applied_at timestamptz NOT NULL DEFAULT now()
+);
+REVOKE ALL ON TABLE ${ledger} FROM PUBLIC;`;
 
-  if (!fs.existsSync(MIGRATIONS_DIR)) return [];
+const literal = value => value == null ? "NULL" : `'${String(value).replaceAll("'", "''")}'`;
 
-  const files = fs
-    .readdirSync(MIGRATIONS_DIR)
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
-
-  return files.map((file, idx) => {
-    const filePath = path.join(MIGRATIONS_DIR, file);
-    const content = fs.readFileSync(filePath, "utf8");
-    const normalized = content.replace(/\r\n/g, "\n");
-    const checksum = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
-    const versionMatch = /^(\d+)_/i.exec(file);
-    const version = versionMatch ? versionMatch[1] : file.replace(/\.sql$/, "");
-    const name = file.replace(/\.sql$/, "");
-
-    return {
-      sequence: idx + 1,
-      id: name,
-      file,
-      version,
-      name,
-      filePath,
-      content,
-      checksum,
-    };
-  });
+export function recordMigrationSql(entry) {
+  return `INSERT INTO ${ledger} (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES (${literal(entry.id)}, ${entry.sequence}, ${literal(entry.filename)}, ${literal(entry.version)},
+  ${literal(entry.sha256)}, ${literal(entry.executionSha256)});`;
 }
 
-// ─── Fetch Applied Migrations from Supabase ───────────────────────────────────
+function dollarQuote(label, sql) {
+  let delimiter = `$${label}$`;
+  while (sql.includes(delimiter)) delimiter = delimiter.replace(/\$$/, "_$");
+  return delimiter + sql + delimiter;
+}
 
-export async function fetchAppliedMigrations(url, key) {
-  try {
-    const res = await fetch(`${url}/rest/v1/schema_migrations?select=*&order=version.asc`, {
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-      },
+function migrationTransaction(entry) {
+  const body = `
+DECLARE
+  existing ${ledger}%ROWTYPE;
+BEGIN
+  SELECT * INTO existing FROM ${ledger} WHERE migration_id = ${literal(entry.id)};
+  IF FOUND THEN
+    IF (existing.sequence, existing.filename, existing.version, existing.sha256, existing.execution_sha256)
+      IS DISTINCT FROM (${entry.sequence}, ${literal(entry.filename)}::text, ${literal(entry.version)}::text,
+        ${literal(entry.sha256)}::text, ${literal(entry.executionSha256)}::text) THEN
+      RAISE EXCEPTION 'Applied migration differs from manifest: %', ${literal(entry.filename)};
+    END IF;
+    RETURN;
+  END IF;
+  IF (SELECT coalesce(max(sequence), 0) FROM ${ledger}) <> ${entry.sequence - 1} THEN
+    RAISE EXCEPTION 'Cannot apply % out of sequence; check the active migration manifest', ${literal(entry.filename)};
+  END IF;
+  EXECUTE ${dollarQuote("migration_sql", entry.sql + "\n")};
+  ${recordMigrationSql(entry)}
+END;
+`;
+  // Both the migration and ledger insert roll back on any failure. The lock
+  // also serializes two runners that planned the same pending migration.
+  return `BEGIN;\n${lock}\nDO ${dollarQuote("migration_guard", body)};\nCOMMIT;`;
+}
+
+function pendingMigrations(migrations, applied) {
+  for (const [index, record] of applied.entries()) {
+    const entry = migrations[index];
+    if (record.sequence !== index + 1 || !entry || record.migration_id !== entry.id ||
+        record.filename !== entry.filename || record.version !== entry.version ||
+        record.sha256 !== entry.sha256 || record.execution_sha256 !== entry.executionSha256) {
+      throw new Error(`Applied migration conflict at sequence ${record.sequence} ('${record.filename}', '${record.migration_id}'). Restore its original manifest identity and checksum, then append a corrective migration.`);
+    }
+  }
+  return migrations.slice(applied.length);
+}
+
+// Archived migrations record their own legacy marker. Migration 0021 also
+// backfilled some version collisions with placeholder hashes that do not
+// establish whether the historical file actually ran.
+function validateLegacyAdoption(migrations, legacy, through) {
+  const historicalBackfill = migrations.find(entry => entry.id === "0021_immutable_migration_identity")?.content ?? "";
+  const backfillChecksums = new Map([...historicalBackfill.matchAll(
+    /PERFORM public\.record_migration_v2\('[^']+', '[^']+', '([^']+)', '([^']+)', \d+\);/g
+  )].map(match => [match[1], match[2]]));
+  const byName = new Map(migrations.map(entry => [entry.name, entry]));
+  for (const row of legacy) {
+    const entry = byName.get(row.name);
+    if (!entry) {
+      throw new Error(`Unknown legacy migration '${row.name}'. Reconcile the deployment records with the manifest before adopting it.`);
+    }
+    const archivedMarker = [...entry.content.matchAll(
+      /INSERT\s+INTO\s+public\.schema_migrations\s*\([^)]*\)\s*VALUES\s*\(\s*'[^']+'\s*,\s*'([^']+)'\s*,\s*'([^']+)'/gi
+    )].find(match => match[1] === row.name)?.[2];
+    const snapshot = backfillChecksums.get(row.name);
+    const accepted = [entry.sha256, entry.checksum, archivedMarker, snapshot].filter(Boolean);
+    if (!accepted.includes(row.checksum) || (row.manifest_checksum && !accepted.includes(row.manifest_checksum))) {
+      throw new Error(`Legacy checksum conflict for '${entry.filename}'. Restore its released SQL or reconcile the deployment records before adopting it.`);
+    }
+    if (row.checksum !== snapshot && entry.sequence > through.sequence) {
+      throw new Error(`Legacy ledger already records '${entry.filename}' after '${through.id}'. Verify the actual installed release before adopting it.`);
+    }
+  }
+}
+
+export async function migrateDatabase(db, dir = migrationsDir, options = {}) {
+  const validation = validateMigrationManifest(dir);
+  if (!validation.valid) throw new Error(validation.errors.join("\n"));
+  const { migrations } = validation;
+  const { rows: [state] } = await db.query(`SELECT to_regclass('${ledger}') IS NOT NULL AS tracked,
+    to_regclass('public.schema_migrations') IS NOT NULL AS legacy`);
+  const applied = state.tracked ? (await db.query(`SELECT * FROM ${ledger} ORDER BY sequence`)).rows : [];
+  let pending = pendingMigrations(migrations, applied);
+  if (options.status) return { applied: applied.length, pending, legacy: state.legacy && !state.tracked };
+
+  const through = options.through ? migrations.find(entry => entry.id === options.through) : migrations.at(-1);
+  if (!through) throw new Error(`Unknown target migration '${options.through}'. Use an exact manifest ID.`);
+  const adopted = options.adoptThrough && migrations.find(entry => entry.id === options.adoptThrough);
+  if (options.adoptThrough && (!adopted || adopted.sequence > through.sequence || !state.legacy || state.tracked)) {
+    throw new Error("--adopt-through requires an existing legacy ledger, no canonical ledger, and a manifest ID within the target release.");
+  }
+
+  if (!state.tracked) {
+    if (state.legacy && !adopted) {
+      throw new Error("Legacy ledger found. Verify the installed manifest prefix and use --adopt-through <last-applied-id> before upgrading.");
+    }
+    if (adopted) {
+      const { rows } = await db.query("SELECT to_jsonb(m) AS row FROM public.schema_migrations m");
+      validateLegacyAdoption(migrations, rows.map(result => result.row), adopted);
+    }
+    const adoptedEntries = adopted ? migrations.slice(0, adopted.sequence) : [];
+    if (!options.dryRun) {
+      await db.exec(`BEGIN;\n${lock}\n${createLedgerSql}\n${adoptedEntries.map(recordMigrationSql).join("\n")}\nCOMMIT;`);
+    }
+    pending = pending.slice(adoptedEntries.length);
+  }
+  const planned = pending.filter(entry => entry.sequence <= through.sequence);
+  if (!options.dryRun) {
+    for (const entry of planned) {
+      try {
+        await db.exec(migrationTransaction(entry));
+      } catch (cause) {
+        throw new Error(`Migration ${entry.sequence} '${entry.filename}' failed: ${cause.message}`, { cause });
+      }
+      await options.onApplied?.(entry);
+    }
+  }
+  return { applied: migrations.length - pending.length, pending: planned };
+}
+
+function postgres(connection) {
+  const exec = (sql, tuplesOnly = false) => execFileSync("psql",
+    ["-X", "-w", "-v", "ON_ERROR_STOP=1", ...(tuplesOnly ? ["-At"] : ["-q"])], {
+      input: sql,
+      env: { ...process.env, PGDATABASE: connection },
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "inherit"],
+      maxBuffer: 16 * 1024 * 1024,
     });
-
-    if (
-      res.status === 404 ||
-      res.status === 400 ||
-      (await res.clone().json().catch(() => ({})))?.code === "PGRST205"
-    ) {
-      return null;
-    }
-
-    if (!res.ok) {
-      return null;
-    }
-
-    const data = await res.json();
-    return Array.isArray(data) ? data : null;
-  } catch {
-    return null;
-  }
+  return {
+    exec,
+    query: sql => ({ rows: JSON.parse(exec(`SELECT coalesce(json_agg(result), '[]') FROM (${sql}) result;`, true)) }),
+  };
 }
-
-// ─── Main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
-  const args = process.argv.slice(2);
-  const isStatus = args.includes("--status");
-  const isCheck = args.includes("--check");
-  const isDryRun = args.includes("--dry-run");
-  const isVerifyManifest = args.includes("--verify-manifest") || args.includes("--manifest");
-
-  console.log(`${BOLD}Stellar-star Database Migration Manager (Immutable Identity v2)${RESET}\n`);
-
-  // Manifest verification mode
-  if (isVerifyManifest) {
-    const validation = validateMigrationManifest();
-    if (!validation.valid) {
-      console.log(`${RED}${BOLD}Migration Manifest Verification Failed:${RESET}`);
-      for (const err of validation.errors) {
-        console.log(`  ${RED}✗${RESET} ${err}`);
-      }
-      process.exit(1);
+  const { values } = parseArgs({
+    options: {
+      "verify-manifest": { type: "boolean" },
+      manifest: { type: "boolean" },
+      status: { type: "boolean" },
+      check: { type: "boolean" },
+      "dry-run": { type: "boolean" },
+      "adopt-through": { type: "string" },
+      through: { type: "string" },
+    },
+  });
+  const { migrations, valid, errors } = validateMigrationManifest();
+  if (!valid) throw new Error(errors.join("\n"));
+  if (values["verify-manifest"] || values.manifest) {
+    console.log(`Verified ${migrations.length} immutable migrations.`);
+    return;
+  }
+  const connection = process.env.SUPABASE_DB_URL ?? process.env.DATABASE_URL;
+  if (!connection) {
+    if (!(values.status || values["dry-run"]) || values.check) {
+      throw new Error("Set SUPABASE_DB_URL or DATABASE_URL to the PostgreSQL connection for this upgrade.");
     }
-    console.log(
-      `${GREEN}✓ Migration manifest is strictly valid (${validation.manifest.migrations.length} immutable migrations verified).${RESET}`
-    );
+    for (const entry of migrations) console.log(`#${entry.sequence} ${entry.filename} [${entry.id}]`);
     return;
   }
-
-  // Pre-validate manifest before proceeding with migration execution
-  const manifestValidation = validateMigrationManifest();
-  if (!manifestValidation.valid) {
-    console.log(`${YELLOW}Warning: Manifest validation issues detected:${RESET}`);
-    for (const err of manifestValidation.errors) {
-      console.log(`  ${YELLOW}!${RESET} ${err}`);
-    }
+  const result = await migrateDatabase(postgres(connection), migrationsDir, {
+    status: values.status || values.check,
+    dryRun: values["dry-run"],
+    adoptThrough: values["adopt-through"],
+    through: values.through,
+    onApplied: entry => console.log(`[APPLIED] #${entry.sequence} ${entry.filename}`),
+  });
+  if (result.legacy) console.log("Legacy ledger found. Verify the installed release before adopting its manifest prefix.");
+  if (values.status || values.check || values["dry-run"]) {
+    for (const entry of result.pending) console.log(`[PENDING] #${entry.sequence} ${entry.filename}`);
   }
-
-  const localMigrations = getLocalMigrations();
-  if (localMigrations.length === 0) {
-    console.log(`${YELLOW}No migration files found in migrations/${RESET}`);
-    return;
-  }
-
-  const env = loadEnv();
-  const url = env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, "");
-  const key = (env.SUPABASE_SERVICE_ROLE_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY)?.trim();
-
-  if (!url || !key) {
-    console.log(`${YELLOW}Supabase credentials not configured in environment.${RESET}`);
-    console.log(`${DIM}Found ${localMigrations.length} local migration(s) in manifest sequence:${RESET}`);
-    for (const m of localMigrations) {
-      console.log(`  #${String(m.sequence).padStart(2, "0")} ${m.file} [${m.id}] (checksum: ${m.checksum})`);
-    }
-    return;
-  }
-
-  const applied = await fetchAppliedMigrations(url, key);
-
-  // Build lookup index by immutable migration_id, full name, and version
-  const appliedById = new Map();
-  for (const m of applied ?? []) {
-    if (m.migration_id) appliedById.set(m.migration_id, m);
-    if (m.name) appliedById.set(m.name, m);
-    if (m.version) appliedById.set(m.version, m);
-  }
-
-  const pending = [];
-  const conflicted = [];
-
-  console.log(`${BOLD}Immutable Migration Status:${RESET}`);
-  for (const local of localMigrations) {
-    const remote =
-      appliedById.get(local.id) || appliedById.get(local.name) || appliedById.get(local.version);
-
-    if (remote) {
-      const checksumOk =
-        remote.checksum === local.checksum ||
-        remote.manifest_checksum === local.checksum ||
-        remote.checksum === "baseline_initial_checksum" ||
-        remote.checksum === "trigger_pipeline_checksum" ||
-        remote.checksum === "reconcile_drifted_schema_v1" ||
-        remote.checksum === "settlement_intents_v1" ||
-        remote.checksum === "verify_trip_invite_v1" ||
-        remote.checksum === "durable_webhooks_476_v1" ||
-        remote.checksum === "account_deletion_478_v1" ||
-        remote.checksum === "immutable_finance_479_v1";
-
-      if (checksumOk) {
-        console.log(
-          `  ${GREEN}[APPLIED]${RESET}   #${String(local.sequence).padStart(2, "0")} ${local.file} ${DIM}(${local.id})${RESET}`
-        );
-      } else {
-        conflicted.push(local);
-        console.log(
-          `  ${RED}[CONFLICT]${RESET}  #${String(local.sequence).padStart(2, "0")} ${local.file} ${YELLOW}(Checksum mismatch: local ${local.checksum} vs db ${remote.checksum})${RESET}`
-        );
-      }
-    } else {
-      pending.push(local);
-      console.log(`  ${CYAN}[PENDING]${RESET}   #${String(local.sequence).padStart(2, "0")} ${local.file} ${DIM}(${local.id})${RESET}`);
-    }
-  }
-
-  if (isCheck) {
-    if (applied === null) {
-      console.log(`\n${RED}FAIL: schema_migrations table does not exist on remote database.${RESET}`);
-      process.exit(1);
-    }
-    if (pending.length > 0 || conflicted.length > 0) {
-      console.log(
-        `\n${RED}FAIL: Database schema is out of sync with code (${pending.length} pending, ${conflicted.length} conflicted).${RESET}`
-      );
-      process.exit(1);
-    }
-    console.log(`\n${GREEN}PASS: Remote database is fully up to date with code.${RESET}`);
-    return;
-  }
-
-  if (isStatus) {
-    console.log(
-      `\nTotal: ${localMigrations.length} | Applied: ${localMigrations.length - pending.length} | Pending: ${pending.length}`
-    );
-    return;
-  }
-
-  if (pending.length === 0) {
-    console.log(`\n${GREEN}Database is already up to date. No pending migrations.${RESET}`);
-    return;
-  }
-
-  if (isDryRun) {
-    console.log(`\n${CYAN}Dry run completed. ${pending.length} migration(s) would be applied in manifest sequence.${RESET}`);
-    return;
-  }
-
-  console.log(
-    `\n${YELLOW}To apply pending migrations, run the SQL in migrations/ via Supabase Dashboard -> SQL Editor or execute supabase-setup.sql.${RESET}`
-  );
+  if (values.check && result.pending.length) process.exitCode = 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename ?? "")) {
-  main().catch((err) => {
-    console.error(err);
-    process.exit(1);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
   });
 }
