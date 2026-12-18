@@ -23,7 +23,7 @@ import type { NewInstallment } from "@/lib/settlement/installments";
 import { useAccessToken } from "@/lib/supabase/useSession";
 import { enqueueExpenseDraft, readExpenseDrafts, removeExpenseDraft, updateExpenseDraft, type ExpenseDraft } from "@/lib/offline/expenseDrafts";
 
-interface ExpenseContextType {
+export interface ExpenseContextType {
   expenses: Expense[];
   addExpense: (expense: Expense) => Promise<{ queued: boolean }>;
   expenseDrafts: ExpenseDraft[];
@@ -310,6 +310,10 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
   );
 
   return <ExpenseContext.Provider value={value}>{children}</ExpenseContext.Provider>;
+}
+
+export function useOptionalExpenseContext(): ExpenseContextType | null {
+  return useContext(ExpenseContext);
 }
 
 export function useExpenseContext(): ExpenseContextType {

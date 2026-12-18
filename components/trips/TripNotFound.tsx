@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { AuthGuard } from "@/components/auth/AuthGuard";
 import { useDemoMode } from "@/components/auth/DevelopmentDemo";
+import { OrphanedDemoTripAttachments } from "@/components/auth/DemoTrips";
+import { useDemoExpenses } from "@/components/auth/DemoExpenses";
 
-export function TripNotFound() {
+export function TripNotFound({ tripId }: { tripId?: string }) {
   const demo = useDemoMode();
+  const demoExpenses = useDemoExpenses();
 
   return (
     <AuthGuard>
@@ -15,6 +18,12 @@ export function TripNotFound() {
           <p className="max-w-sm text-xs text-[#AAA]">
             This demo trip may have been deleted or cleared when the demo ended.
           </p>
+        )}
+        {demo && (
+          <OrphanedDemoTripAttachments
+            expenses={demoExpenses?.expenses ?? []}
+            missingTripId={tripId}
+          />
         )}
         <Link href="/trips" className="text-sm font-semibold text-[#0F0F14] underline">
           Back to Trips

@@ -79,7 +79,7 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
-      testMatch: ["**/e2e.spec.ts", "**/authenticated-flows.spec.ts"],
+      testMatch: ["**/e2e.spec.ts", "**/authenticated-flows.spec.ts", "**/demo-trips.spec.ts"],
     },
     {
       name: "firefox",

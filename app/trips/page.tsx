@@ -12,6 +12,7 @@ import { useAuth } from "@/context/AuthContext";
 import { ConnectWalletButton } from "@/components/wallet/ConnectWalletButton";
 import { AuthGuard } from "@/components/auth/AuthGuard";
 import { useDemoMode } from "@/components/auth/DevelopmentDemo";
+import { OrphanedDemoTripAttachments } from "@/components/auth/DemoTrips";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { TripCard } from "@/components/trips/TripCard";
@@ -229,6 +230,8 @@ export default function TripsPage() {
             </div>
           )}
 
+          {demo && <OrphanedDemoTripAttachments expenses={expenses} />}
+
           {totalTrips > 0 && (
             <TripSearch value={searchQuery} onSearchChange={setSearchQuery} />
           )}
@@ -248,7 +251,7 @@ export default function TripsPage() {
               <AnimatePresence mode="popLayout">
                 {trips.map((trip, i) => {
                   const tripExpenses = expenses.filter((e) =>
-                    trip.expenseIds.includes(e.id)
+                    trip.expenseIds.includes(e.id) && !e.voided
                   );
                   const totalsByAsset = tripExpenses.reduce(
                     (acc, e) => {
