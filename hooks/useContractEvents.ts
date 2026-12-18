@@ -109,6 +109,9 @@ export function useContractEvents(
   const ledgerRef = useRef(0);
   ledgerRef.current = latestLedger;
 
+  const expensesRef = useRef(expenses);
+  expensesRef.current = expenses;
+
   const currentIntervalRef = useRef(baseInterval);
   const lastFetchTimeRef   = useRef(0);
   const isFetchingRef      = useRef(false);
@@ -192,8 +195,9 @@ export function useContractEvents(
         });
 
         // Trigger background reconciliation to converge Supabase app state with on-chain truth
-        if (expenses && expenses.length > 0) {
-          reconcileTripWithChainState(tripId, expenses, allNewEvents).catch((err) => {
+        const currentExpenses = expensesRef.current;
+        if (currentExpenses && currentExpenses.length > 0) {
+          reconcileTripWithChainState(tripId, currentExpenses, allNewEvents).catch((err) => {
             console.warn("[useContractEvents] Auto-reconciliation warning:", err);
           });
         }
@@ -224,7 +228,7 @@ export function useContractEvents(
       isFetchingRef.current = false;
       if (isFirst) setIsLoading(false);
     }
-  }, [tripId, expenses, baseInterval, maxInterval]);
+  }, [tripId, baseInterval, maxInterval]);
 
   const refresh = useCallback(async () => {
     currentIntervalRef.current = baseInterval;

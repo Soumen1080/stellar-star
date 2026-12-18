@@ -170,7 +170,15 @@ export function useExpenseForm({
   );
   const [submitting, setSubmitting] = useState(false);
   const saveInFlight = useRef(false);
+  const mountedRef = useRef(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // ── Locked FX quote (#323) ────────────────────────────────────────────────
   // The quote on screen is the quote that is saved: submit never re-fetches a
@@ -193,8 +201,8 @@ export function useExpenseForm({
     inFlightQuote.current = pending;
     const locked = await pending;
     if (inFlightQuote.current === pending) inFlightQuote.current = null;
-    // Ignore a late answer for a currency the user has since switched away from.
-    if (currencyRef.current !== forCurrency) return null;
+    // Ignore a late answer for a currency the user has since switched away from or after unmount.
+    if (!mountedRef.current || currencyRef.current !== forCurrency) return null;
     setQuote(locked);
     setQuoteFailed(locked === null);
     setQuoteLoading(false);
@@ -259,18 +267,36 @@ export function useExpenseForm({
     }
   }, [members, paidByMemberId]);
 
-  const addMember = () => setMembers((previous) => [...previous, blankExpenseMember()]);
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    setErrors((previous) => {
+      if (!previous.totalAmount) return previous;
+      const nextError = validateAmount(totalAmount, currency, locale);
+      if (!nextError) {
+        const { totalAmount: _cleared, ...rest } = previous;
+        return rest;
+      }
+      return { ...previous, totalAmount: nextError };
+    });
+  }, [locale, totalAmount, currency]);
 
-  const removeMember = (id: string) => {
-    if (members.length <= 2) return;
-    setMembers((previous) => previous.filter((member) => member.id !== id));
-  };
+  const addMember = useCallback(() => {
+    setMembers((previous) => [...previous, blankExpenseMember()]);
+  }, []);
 
-  const updateMember = (id: string, patch: Partial<Member>) => {
+  const removeMember = useCallback((id: string) => {
     setMembers((previous) =>
-      previous.map((member) => (member.id === id ? { ...member, ...patch } : member))
+      previous.length <= 2 ? previous : previous.filter((member) => member.id !== id),
     );
-  };
+  }, []);
+
+  const updateMember = useCallback((id: string, patch: Partial<Member>) => {
+    setMembers((previous) =>
+      previous.map((member) => (member.id === id ? { ...member, ...patch } : member)),
+    );
+  }, []);
 
   const validate = useCallback(() => {
     const nextErrors = validateExpenseFormFields({ title, totalAmount, currency, members, tags, locale });

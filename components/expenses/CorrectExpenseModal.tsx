@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRightLeft, CheckCircle2, History, ShieldCheck } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -49,6 +49,23 @@ export function CorrectExpenseModal({
   // One key per correction, reused on retry so a lost response cannot create
   // a second linked record (#412).
   const correctionKey = useRef(createIdempotencyKeyHolder());
+  const prevExpenseIdRef = useRef(expense.id);
+  const wasOpenRef = useRef(open);
+
+  useEffect(() => {
+    const expenseChanged = prevExpenseIdRef.current !== expense.id;
+    const justOpened = open && !wasOpenRef.current;
+    prevExpenseIdRef.current = expense.id;
+    wasOpenRef.current = open;
+
+    if (expenseChanged || justOpened) {
+      setCorrectionType("reversal");
+      setNewTotalAmount(expense.totalAmount);
+      setReason("");
+      setError(null);
+      correctionKey.current = createIdempotencyKeyHolder();
+    }
+  }, [open, expense.id, expense.totalAmount]);
 
   const trimmedReason = reason.trim();
   const isReasonValid = trimmedReason.length >= MIN_AUDIT_REASON_LENGTH && trimmedReason.length <= MAX_AUDIT_REASON_LENGTH;

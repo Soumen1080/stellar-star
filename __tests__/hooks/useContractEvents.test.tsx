@@ -269,4 +269,46 @@ describe("useContractEvents", () => {
     hookA.unmount();
     hookB.unmount();
   });
+
+  it("does not restart polling or issue duplicate requests across rerenders with new expenses array and cleans up on unmount", async () => {
+    jest.useFakeTimers();
+    const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+    const clearTimeoutSpy = jest.spyOn(global, "clearTimeout");
+
+    try {
+      const { rerender, unmount } = renderHook(
+        ({ expenses }: { expenses: any[] }) => useContractEvents("trip-stable", expenses),
+        { initialProps: { expenses: [] as any[] } },
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(mockedFetchContractEvents).toHaveBeenCalledTimes(1);
+      const timersAfterMount = setTimeoutSpy.mock.calls.length;
+
+      // Re-render with a fresh array identity; polling should not tear down or re-fetch.
+      rerender({ expenses: [{ id: "exp-1" }] });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(mockedFetchContractEvents).toHaveBeenCalledTimes(1);
+      expect(setTimeoutSpy.mock.calls.length).toBe(timersAfterMount);
+
+      // Unmount cleans up the pending poll timer and stops future requests.
+      unmount();
+      expect(clearTimeoutSpy).toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(mockedFetchContractEvents).toHaveBeenCalledTimes(1);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 });

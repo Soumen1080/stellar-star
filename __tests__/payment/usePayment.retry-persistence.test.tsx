@@ -338,4 +338,117 @@ describe("usePayment — retry persistence", () => {
     // Wallet-level key should be pruned
     expect(parsed[WALLET_A]).toBeUndefined();
   });
+
+  // ── 7. Out-of-order recovery lookup never overwrites replacement hash ───
+
+  it("keeps tracking replacement pending hash when an earlier recovery lookup resolves last", async () => {
+    const { reconcilePendingIntentsForWallet } = jest.requireMock("@/lib/settlement/reconcile") as {
+      reconcilePendingIntentsForWallet: jest.Mock;
+    };
+
+    let resolveEarlyLookup!: (value: unknown[]) => void;
+    const earlyLookup = new Promise<unknown[]>((resolve) => {
+      resolveEarlyLookup = resolve;
+    });
+    reconcilePendingIntentsForWallet.mockReturnValueOnce(earlyLookup);
+
+    const { result } = renderHook(() => usePayment({ expenseId: "exp-replace-hash" }));
+
+    // Replace the pending hash while the view stays mounted via a newer submission.
+    jest.mocked(submitSignedTransaction).mockResolvedValueOnce({
+      hash: "tx-replacement-hash",
+      ledger: 902,
+      successful: true,
+    });
+    await act(async () => {
+      await result.current.payShare({
+        share,
+        expenseTitle: "Dinner",
+        payerWalletAddress: PAYER,
+        tripId: "trip-persist",
+      });
+    });
+
+    await waitFor(() => expect(result.current.txHash).toBe("tx-replacement-hash"));
+
+    // Earlier lookup now resolves last with a stale transaction hash.
+    await act(async () => {
+      resolveEarlyLookup([
+        {
+          intentId: "exp-replace-hash-intent",
+          reconciled: false,
+          onChain: false,
+          status: "submitted",
+          needsOnChainSignature: true,
+          intent: {
+            id: "intent-early",
+            requestId: "req-early",
+            tripId: "trip-persist",
+            expenseId: "exp-replace-hash",
+            memberId: "member-1",
+            payerWallet: PAYER,
+            memberWallet: WALLET_A,
+            amount: "2.0000000",
+            currency: "XLM",
+            status: "submitted",
+            txHash: "tx-stale-early-hash",
+            ledger: 400,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: "2026-12-31T00:00:00.000Z",
+            onChain: false,
+          },
+        },
+      ]);
+      await Promise.resolve();
+    });
+
+    expect(result.current.txHash).toBe("tx-replacement-hash");
+    expect(loadPendingOnChain(WALLET_A, "exp-replace-hash")?.txHash).toBe("tx-replacement-hash");
+  });
+
+  it("ignores stale retryOnChainRecord completion if pending transaction was replaced while mounted", async () => {
+    let resolvePrecheck!: (value: { ok: boolean; requiredStroops: bigint; balanceStroops: bigint }) => void;
+    jest.mocked(precheckPoolBalance).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePrecheck = resolve;
+      }),
+    );
+
+    const { result } = renderHook(() => usePayment({ expenseId: "exp-retry-race" }));
+
+    // Trigger initial pending tx ("tx-persist-hash")
+    await triggerPartialSuccess(result);
+
+    // Start retry for the first pending hash (paused at precheckPoolBalance).
+    let retryPromise!: Promise<void>;
+    act(() => {
+      retryPromise = result.current.retryOnChainRecord();
+    });
+
+    // Replace the pending transaction hash while retry #1 is still in flight.
+    jest.mocked(submitSignedTransaction).mockResolvedValueOnce({
+      hash: "tx-newer-hash",
+      ledger: 910,
+      successful: true,
+    });
+    await act(async () => {
+      await result.current.payShare({
+        share,
+        expenseTitle: "Dinner",
+        payerWalletAddress: PAYER,
+        tripId: "trip-persist",
+      });
+    });
+    await waitFor(() => expect(result.current.txHash).toBe("tx-newer-hash"));
+
+    // Resolve the earlier precheck with a failure; it must not clobber tx-newer-hash.
+    await act(async () => {
+      resolvePrecheck({ ok: false, requiredStroops: 20000000n, balanceStroops: 0n });
+      await retryPromise;
+    });
+
+    expect(result.current.txHash).toBe("tx-newer-hash");
+    expect(loadPendingOnChain(WALLET_A, "exp-retry-race")?.txHash).toBe("tx-newer-hash");
+  });
 });

@@ -73,6 +73,8 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
 
   const expensesRef = useRef(expenses);
   expensesRef.current = expenses;
+  const walletRef = useRef(wallet);
+  walletRef.current = wallet;
   const [expenseDrafts, setExpenseDrafts] = useState<ExpenseDraft[]>([]);
   const syncingDraftsRef = useRef(false);
 
@@ -94,6 +96,7 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}`, "Idempotency-Key": draft.idempotencyKey },
           body: JSON.stringify(draft.expense),
         });
+        if (walletRef.current !== wallet) return;
         if (response.status === 409) {
           const body = await response.json().catch(() => ({}));
           if (body.code === "IDEMPOTENCY_IN_PROGRESS") continue;
@@ -162,7 +165,7 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
 
   const deleteExpense = useCallback(
     async (id: string) => {
-      const snapshot = expenses.find((e) => e.id === id);
+      const snapshot = expensesRef.current.find((e) => e.id === id);
       if (!snapshot) return;
 
       mutate((previous) => previous.filter((e) => e.id !== id));
@@ -188,7 +191,7 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
     },
-    [expenses, mutate, toastError, wallet]
+    [mutate, toastError, wallet]
   );
 
   /**

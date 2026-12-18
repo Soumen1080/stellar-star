@@ -15,12 +15,47 @@
 // submit — and assert on what reaches addExpense. They fail against the old
 // dependency array and pass with `currency` present.
 
-import type { FormEvent } from "react";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import type { FormEvent, ReactNode } from "react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { useExpenseForm } from "@/hooks/useExpenseForm";
 import { useExpense } from "@/hooks/useExpense";
 import { fetchExchangeRate } from "@/lib/fx/quote";
+import { CorrectExpenseModal } from "@/components/expenses/CorrectExpenseModal";
 import type { Expense, Member } from "@/types/expense";
+
+let mockLocale = "en-US";
+
+jest.mock("@/context/LocaleContext", () => {
+  const actual = jest.requireActual("@/context/LocaleContext");
+  return {
+    ...actual,
+    useLocale: () => ({
+      ...actual.useLocale(),
+      locale: mockLocale,
+    }),
+  };
+});
+
+jest.mock("@/components/ui/Modal", () => ({
+  Modal: ({
+    open,
+    title,
+    description,
+    children,
+  }: {
+    open: boolean;
+    title?: string;
+    description?: string;
+    children: ReactNode;
+  }) =>
+    open ? (
+      <div role="dialog" aria-label={title}>
+        {title && <h2>{title}</h2>}
+        {description && <p>{description}</p>}
+        {children}
+      </div>
+    ) : null,
+}));
 
 jest.mock("@/hooks/useExpense", () => ({ useExpense: jest.fn() }));
 jest.mock("@/lib/fx/quote", () => ({
@@ -57,6 +92,7 @@ describe("useExpenseForm currency freshness (issue #222)", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLocale = "en-US";
     addExpense = jest.fn().mockResolvedValue(undefined);
     mockedUseExpense.mockReturnValue({ addExpense } as unknown as ReturnType<typeof useExpense>);
   });
@@ -294,5 +330,119 @@ describe("useExpenseForm currency freshness (issue #222)", () => {
     expect(saved.exchangeRate).toBeUndefined();
     expect(saved.exchangeRateSource).toBeUndefined();
     expect(hook.result.current.quoteState).toBe("native");
+  });
+
+  it("retains amount across locale switch, re-validates with current locale, and submits latest members", async () => {
+    mockLocale = "en-US";
+    const hook = renderHook(() => useExpenseForm({ defaultMembers }));
+
+    // Enter a comma-decimal amount while in en-US and attempt submit -> fails en-US validation.
+    await act(async () => {
+      hook.result.current.setTitle("Cafe");
+      hook.result.current.setTotalAmount("12,50");
+    });
+    await act(async () => {
+      await hook.result.current.handleSubmit(submitEvent());
+    });
+
+    expect(addExpense).not.toHaveBeenCalled();
+    expect(hook.result.current.errors.totalAmount).toBeTruthy();
+    expect(hook.result.current.totalAmount).toBe("12,50");
+
+    // Switch to de-DE where comma is the decimal separator and update members.
+    mockLocale = "de-DE";
+    hook.rerender();
+
+    expect(hook.result.current.totalAmount).toBe("12,50");
+    expect(hook.result.current.errors.totalAmount).toBeUndefined();
+
+    await act(async () => {
+      hook.result.current.updateMember("member-2", { name: "Ravi Updated" });
+      hook.result.current.addMember();
+    });
+
+    const addedId = hook.result.current.members[2].id;
+    await act(async () => {
+      hook.result.current.updateMember(addedId, { name: "Meera" });
+    });
+
+    await act(async () => {
+      await hook.result.current.handleSubmit(submitEvent());
+    });
+
+    await waitFor(() => expect(addExpense).toHaveBeenCalledTimes(1));
+    const saved = addExpense.mock.calls[0][0] as Expense;
+    expect(saved.enteredAmount).toBe("12.50");
+    expect(saved.totalAmount).toBe("12.5000000");
+    expect(saved.members.map((m) => m.name)).toEqual(["Asha", "Ravi Updated", "Meera"]);
+  });
+});
+
+describe("CorrectExpenseModal active target freshness (issue #513)", () => {
+  const mkExpense = (id: string, title: string, totalAmount: string): Expense => ({
+    id,
+    title,
+    totalAmount,
+    currency: "XLM",
+    settlementAsset: "native",
+    splitMode: "equal",
+    paidByMemberId: "member-1",
+    members: defaultMembers,
+    shares: [
+      { memberId: "member-1", name: "Asha", walletAddress: ADDR_A, amount: "25.0000000", paid: true },
+      { memberId: "member-2", name: "Ravi", walletAddress: ADDR_B, amount: "25.0000000", paid: true },
+    ],
+    createdAt: "2026-10-01T00:00:00.000Z",
+    settled: true,
+  });
+
+  it("targets the currently displayed expense when the expense prop changes while open", async () => {
+    const exp1 = mkExpense("exp-first", "Dinner", "50.0000000");
+    const exp2 = mkExpense("exp-second", "Hotel", "80.0000000");
+    const onCreateCorrection = jest.fn(async (correction: Expense) => correction);
+    const onClose = jest.fn();
+
+    const { rerender } = render(
+      <CorrectExpenseModal
+        open={true}
+        onClose={onClose}
+        expense={exp1}
+        currentUserPublicKey={ADDR_A}
+        onCreateCorrection={onCreateCorrection}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Adjustment \/ Offset/i }));
+    expect((screen.getByLabelText(/Adjusted Total Amount/i) as HTMLInputElement).value).toBe("50.0000000");
+    fireEvent.change(screen.getByLabelText(/Audit Reason/i), {
+      target: { value: "Old reason for first expense" },
+    });
+
+    // Switch displayed expense while the dialog remains open.
+    rerender(
+      <CorrectExpenseModal
+        open={true}
+        onClose={onClose}
+        expense={exp2}
+        currentUserPublicKey={ADDR_A}
+        onCreateCorrection={onCreateCorrection}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Adjustment \/ Offset/i }));
+    expect((screen.getByLabelText(/Adjusted Total Amount/i) as HTMLInputElement).value).toBe("80.0000000");
+
+    fireEvent.change(screen.getByLabelText(/Adjusted Total Amount/i), {
+      target: { value: "70.0000000" },
+    });
+    fireEvent.change(screen.getByLabelText(/Audit Reason/i), {
+      target: { value: "Adjusting hotel total" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Create Linked Correction/i }));
+
+    await waitFor(() => expect(onCreateCorrection).toHaveBeenCalledTimes(1));
+    const submitted = onCreateCorrection.mock.calls[0][0] as Expense;
+    expect(submitted.correctionOfExpenseId).toBe("exp-second");
+    expect(submitted.totalAmount).toBe("70.0000000");
   });
 });
