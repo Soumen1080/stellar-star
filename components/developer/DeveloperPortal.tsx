@@ -89,10 +89,14 @@ export function DeveloperPortal() {
       const json = await res.json();
       if (res.ok || isIdempotencyConflict(res.status, json)) mintKey.current.reset();
       if (res.ok && json.data) {
-        setNewlyMintedToken(json.data.token);
+        setNewlyMintedToken(json.data.token ?? null);
         setTokens((prev) => [json.data, ...prev]);
         setTokenName("");
-        success("Token minted successfully", "Copy your token now. It will not be shown again in full.");
+        if (json.data.token) {
+          success("Token minted successfully", "Copy your token now. It will not be shown again in full.");
+        } else {
+          success("Token already created", "Revoke it and mint a new token if you need the full credential.");
+        }
       } else {
         error("Mint failed", json.error?.message || "Could not generate token.");
       }

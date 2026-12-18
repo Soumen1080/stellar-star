@@ -163,7 +163,7 @@ export interface IdempotentMutationOptions {
   /**
    * The response fields a retry needs (see lib/idempotency/replay.ts for the
    * path syntax). Only these are stored and replayed; everything else in the
-   * response is dropped. Required so every route decides deliberately.
+   * response is dropped. One-time secrets must be excluded from this list.
    */
   replayFields: readonly string[];
   /**
@@ -178,9 +178,8 @@ export interface IdempotentMutationOptions {
   /** Supabase client for the durable ledger; null/omitted uses the process-local ledger. */
   client?: ServerClient | null;
   /**
-   * false keeps the stored response in the process-local ledger only. Use it
-   * when the response carries a one-time secret (API token, webhook signing
-   * secret) that must never be written to the database.
+   * false uses the process-local ledger for process-local writes. Exclude
+   * one-time secrets from replayFields regardless of the ledger.
    */
   persist?: boolean;
   /** Overrides the derived endpoint; used to keep keys stable for older routes. */

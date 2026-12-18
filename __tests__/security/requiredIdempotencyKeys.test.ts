@@ -18,6 +18,7 @@
 
 import fs from "fs";
 import path from "path";
+import ts from "typescript";
 import { NextRequest, NextResponse } from "next/server";
 import {
   IDEMPOTENCY_KEY_MAX_LENGTH,
@@ -400,16 +401,17 @@ describe("runIdempotentMutation", () => {
     const client = { rpc, from: jest.fn() } as any;
     const options = {
       request: mutationRequest("http://localhost/api/v1/tokens"),
-      key: "secret-bearing-1", replayFields: ["data.token"],
+      key: "secret-bearing-1", replayFields: ["data.tokenId"],
       principal: WALLET,
       payload: {},
       client,
       persist: false,
-      execute: async () => NextResponse.json({ data: { token: "stk_live_secret" } }, { status: 201 }),
+      execute: async () => NextResponse.json({ data: { token: "stk_live_secret", tokenId: "token-1" } }, { status: 201 }),
     };
     await runIdempotentMutation(options);
     const replay = await runIdempotentMutation(options);
     expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await replay.json()).toEqual({ data: { tokenId: "token-1" } });
     expect(rpc).not.toHaveBeenCalled();
     expect(client.from).not.toHaveBeenCalled();
   });
@@ -596,6 +598,7 @@ describe("POST /api/v1/trips enforces the key", () => {
 // ─── 5. Route coverage ────────────────────────────────────────────────────────
 
 const MUTATING: MutatingMethod[] = ["POST", "PUT", "PATCH", "DELETE"];
+const CRON_PATHS = new Set<string>((JSON.parse(fs.readFileSync("vercel.json", "utf8")).crons as { path: string }[]).map(({ path }) => path));
 const APP_DIR = path.join(process.cwd(), "app");
 
 function findRouteFiles(dir: string): string[] {
@@ -603,32 +606,39 @@ function findRouteFiles(dir: string): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...findRouteFiles(full));
-    else if (entry.name === "route.ts" || entry.name === "route.tsx") out.push(full);
+    else if (/^route\.[jt]sx?$/.test(entry.name)) out.push(full);
   }
   return out;
-}
-
-/** Mutating methods a route module exports, however it exports them. */
-function exportedMutatingMethods(source: string): MutatingMethod[] {
-  const found = new Set<MutatingMethod>();
-  for (const method of MUTATING) {
-    const declared = new RegExp(`export\\s+(async\\s+)?function\\s+${method}\\b`);
-    const assigned = new RegExp(`export\\s+(const|let|var)\\s+${method}\\b`);
-    if (declared.test(source) || assigned.test(source)) found.add(method);
-  }
-  for (const match of source.matchAll(/export\s*\{([^}]*)\}/g)) {
-    for (const part of match[1].split(",")) {
-      const exported = part.trim().split(/\s+as\s+/).pop()?.trim();
-      if (exported && (MUTATING as string[]).includes(exported)) found.add(exported as MutatingMethod);
-    }
-  }
-  return [...found];
 }
 
 const routes = findRouteFiles(path.join(APP_DIR, "api")).map((file) => {
   const route = "/" + path.relative(APP_DIR, path.dirname(file)).split(path.sep).join("/");
   const source = fs.readFileSync(file, "utf8");
-  return { route, source, methods: exportedMutatingMethods(source) };
+  const module = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const exported = new Set<string>();
+  let wildcard = false;
+  for (const statement of module.statements) {
+    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) {
+      if (!statement.exportClause) wildcard = true;
+      else if (ts.isNamedExports(statement.exportClause)) {
+        for (const binding of statement.exportClause.elements) {
+          if (!binding.isTypeOnly) exported.add(binding.name.text);
+        }
+      }
+    }
+    if (!ts.canHaveModifiers(statement) || !ts.getModifiers(statement)?.some(
+      (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+    )) continue;
+    if (ts.isFunctionDeclaration(statement) && statement.name) exported.add(statement.name.text);
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name)) exported.add(declaration.name.text);
+      }
+    }
+  }
+  const methods = MUTATING.filter((method) => exported.has(method));
+  if (CRON_PATHS.has(route) && exported.has("GET")) methods.push("GET");
+  return { route, source, methods, wildcard };
 });
 
 describe("every mutating route has an explicit idempotency decision", () => {
@@ -639,12 +649,13 @@ describe("every mutating route has an explicit idempotency decision", () => {
 
   it("classifies each mutating handler exactly once", () => {
     const problems: string[] = [];
-    for (const { route, methods } of routes) {
+    for (const { route, methods, wildcard } of routes) {
+      if (wildcard) problems.push(`${route} must explicitly name re-exported HTTP methods`);
       for (const method of methods) {
         const required = IDEMPOTENCY_REQUIRED_ROUTES[route]?.methods.includes(method) ?? false;
         const exempt = IDEMPOTENCY_EXEMPT_ROUTES[route]?.methods.includes(method) ?? false;
         if (required === exempt) {
-          problems.push(`${method} ${route} is ${required ? "both required and exempt" : "unclassified"}`);
+          problems.push(`${method} ${route} is ${required ? "both required and exempt" : "unclassified in lib/idempotency/policy.ts"}`);
         }
       }
     }

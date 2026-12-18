@@ -97,6 +97,11 @@ export function InviteMemberModal({ trip, isOpen, onClose }: InviteMemberModalPr
         throw new Error(data.error || "Failed to create invitation link.");
       }
 
+      if (!data.inviteUrl) {
+        toastError("Invitation already created", "Generate a new link if you need one to share.");
+        return;
+      }
+
       setGeneratedUrl(data.inviteUrl);
       toastSuccess("Invite link generated!", "Share this link with your friend to let them claim their slot.");
     } catch (err) {

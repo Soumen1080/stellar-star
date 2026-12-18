@@ -3,7 +3,7 @@
  *
  * Which mutating API routes require an Idempotency-Key (Issue #413 / #412).
  *
- * Every exported POST/PUT/PATCH/DELETE handler under app/api must appear in
+ * Every exported POST/PUT/PATCH/DELETE handler and scheduled write GET under app/api must appear in
  * exactly one of the two tables below. __tests__/security/requiredIdempotencyKeys.test.ts
  * scans the route tree and fails when a handler is unlisted, so a new
  * mutation cannot ship without an explicit decision.
@@ -13,7 +13,7 @@
  * this file is docs/IDEMPOTENCY.md.
  */
 
-export type MutatingMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+export type MutatingMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export type RequiredCategory =
   | "money"
@@ -96,25 +96,25 @@ export interface ExemptRoute {
 /** Narrow, documented exemptions. Each says what protects it instead. */
 export const IDEMPOTENCY_EXEMPT_ROUTES: Record<string, ExemptRoute> = {
   "/api/recurring/run": {
-    methods: ["POST"],
+    methods: ["GET", "POST"],
     kind: "scheduled-job",
     reason:
       "Vercel Cron with CRON_SECRET. Drafts are unique on (template_id, occurrence_date), so overlapping or repeated runs create nothing new.",
   },
   "/api/idempotency/cleanup": {
-    methods: ["POST"],
+    methods: ["GET", "POST"],
     kind: "scheduled-job",
     reason:
       "Vercel Cron with CRON_SECRET. The retention sweep is batched and convergent: re-running only finds less to redact or delete.",
   },
   "/api/reminders/run": {
-    methods: ["POST"],
+    methods: ["GET", "POST"],
     kind: "scheduled-job",
     reason:
       "Vercel Cron with CRON_SECRET. Each schedule's next_run_at advances after a send, and per-pair rate limits suppress duplicates.",
   },
   "/api/receipts/retention": {
-    methods: ["POST"],
+    methods: ["GET", "POST"],
     kind: "scheduled-job",
     reason: "Vercel Cron with CRON_SECRET. Purging an already-purged receipt is a no-op.",
   },
@@ -128,6 +128,11 @@ export const IDEMPOTENCY_EXEMPT_ROUTES: Record<string, ExemptRoute> = {
     kind: "scheduled-job",
     reason:
       "Cron secret or explicit staff credentials only (#415); runs are bounded and recorded, and every intent it touches is keyed by the derived settlement idempotency key. Jobs are leased (#416), so overlapping runs never process one job; enqueue dedupes per intent and requeue only moves a job out of dead_letter.",
+  },
+  "/api/settlement/reconciliation-worker/cron": {
+    methods: ["GET"],
+    kind: "scheduled-job",
+    reason: "CRON_SECRET-only trigger for the same bounded, leased settlement worker.",
   },
   "/api/developer/reconciliation": {
     methods: ["POST"],
@@ -218,8 +223,8 @@ export const IDEMPOTENCY_EXEMPT_ROUTES: Record<string, ExemptRoute> = {
   },
   "/api/admin/objects/rotate": {
     methods: ["POST"],
-    kind: "operator-diagnostic",
-    reason: "Operator key rotation control for encrypted objects; each rotation advances the key version safely.",
+    kind: "naturally-idempotent",
+    reason: "Staff specifies the target key. When it is already current, rotation skips re-encryption; the route records the attempt in the audit log.",
   },
   "/api/csp/report": {
     methods: ["POST"],
@@ -247,7 +252,7 @@ export const IDEMPOTENCY_EXEMPT_ROUTES: Record<string, ExemptRoute> = {
     reason: "Marks an OCR result as human-reviewed; subsequent calls see the reviewed flag and return 409.",
   },
   "/api/webhooks/dispatch": {
-    methods: ["POST"],
+    methods: ["GET", "POST"],
     kind: "scheduled-job",
     reason: "CRON_SECRET / WEBHOOK_DISPATCH_SECRET authenticated worker; webhook outbox deliveries are claimed with leases.",
   },

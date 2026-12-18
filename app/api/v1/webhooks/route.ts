@@ -65,10 +65,9 @@ export async function POST(request: NextRequest) {
       request,
       client: apiIdempotencyClient(),
       key: idempotencyKey,
-      replayFields: ["data.id", "data.url", "data.events", "data.description", "data.secret", "data.active", "data.createdAt"],
+      replayFields: ["data.id", "data.url", "data.events", "data.description", "data.active", "data.createdAt"],
       principal: tokenPayload.walletAddress,
       payload: { url, events, description },
-      persist: false,
       format: "v1",
       execute: async () => {
         const endpoint = await createDurableWebhookEndpoint({
