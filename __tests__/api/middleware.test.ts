@@ -8,11 +8,28 @@ import {
   clearAuditLogs,
 } from "@/lib/api/middleware";
 import { generateScopedToken, clearTokenStore } from "@/lib/api/tokens";
+import { POST as createTrip } from "@/app/api/v1/trips/route";
+import { insertTrip } from "@/lib/api/data";
+import { runIdempotentMutation } from "@/lib/idempotency/route";
+
+jest.mock("@/lib/api/data", () => ({
+  insertTrip: jest.fn(async (trip) => trip),
+}));
+jest.mock("@/lib/api/webhooks", () => ({
+  enqueueWebhookEvent: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock("@/lib/idempotency/route", () => {
+  const route = jest.requireActual<typeof import("@/lib/idempotency/route")>(
+    "@/lib/idempotency/route",
+  );
+  return { ...route, runIdempotentMutation: jest.fn(route.runIdempotentMutation) };
+});
 
 describe("Developer API Middleware (Auth, Scopes, Idempotency, Audit Logs)", () => {
   const testWallet = "G_MIDDLEWARE_TEST_WALLET_12345678901234567890";
 
   beforeEach(() => {
+    jest.clearAllMocks();
     clearTokenStore();
     clearAuditLogs();
   });
@@ -73,32 +90,46 @@ describe("Developer API Middleware (Auth, Scopes, Idempotency, Audit Logs)", () 
     }
   });
 
-  it("returns a v1 400 for a missing required idempotency key", async () => {
+  it.each([
+    { label: "missing header", key: undefined, code: "IDEMPOTENCY_KEY_REQUIRED" },
+    { label: "seven characters", key: "Abc-123", code: "IDEMPOTENCY_KEY_INVALID" },
+    { label: "internal space", key: "Abc 1234", code: "IDEMPOTENCY_KEY_INVALID" },
+    { label: "256 characters", key: "A".repeat(256), code: "IDEMPOTENCY_KEY_INVALID" },
+    { label: "eight characters", key: "AbC!1234", code: undefined },
+    { label: "255 characters", key: `AbC!${"z".repeat(251)}`, code: undefined },
+  ])("validates the retry key on trip creation ($label)", async ({ key, code }) => {
     const { token } = generateScopedToken({
       walletAddress: testWallet,
       name: "Idempotent Writer",
       scopes: ["trips:write"],
     });
+    const headers = new Headers({
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    });
+    if (key !== undefined) headers.set("Idempotency-Key", key);
     const req = new NextRequest("http://localhost/api/v1/trips", {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
+      headers,
+      body: JSON.stringify({ name: "Tokyo", members: [{ name: "Traveler" }] }),
     });
 
-    const result = await authenticateApiRequest(req, {
-      requiredScopes: ["trips:write"],
-      requireIdempotencyKey: true,
-    });
+    const response = await createTrip(req);
+    const body = await response.json();
 
-    expect(result.success).toBe(false);
-    if (result.success) return;
-    expect(result.response.status).toBe(400);
-    expect(await result.response.json()).toEqual({
-      error: {
-        code: "IDEMPOTENCY_KEY_REQUIRED",
-        message: expect.any(String),
-        status: 400,
-      },
-    });
+    if (code) {
+      expect(response.status).toBe(400);
+      expect(body).toEqual({ error: { code, message: expect.any(String), status: 400 } });
+      expect(runIdempotentMutation).not.toHaveBeenCalled();
+      expect(insertTrip).not.toHaveBeenCalled();
+      return;
+    }
+
+    expect(response.status).toBe(201);
+    expect(runIdempotentMutation).toHaveBeenCalledTimes(1);
+    expect(runIdempotentMutation).toHaveBeenCalledWith(expect.objectContaining({ key }));
+    expect(insertTrip).toHaveBeenCalledTimes(1);
+    expect(body.data).toEqual(expect.objectContaining({ name: "Tokyo", createdByWallet: testWallet }));
   });
 
   it("caches and replays idempotent responses", () => {
