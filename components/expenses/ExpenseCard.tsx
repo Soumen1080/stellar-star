@@ -2,7 +2,8 @@
 
 import { useCallback, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRightLeft, Ban, ChevronRight, ReceiptText, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Ban, ChevronRight, Edit2, ReceiptText, Trash2 } from "lucide-react";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { PaymentStatus } from "@/components/payment/PaymentStatus";
 import { SplitCalculator } from "@/components/expenses/SplitCalculator";
 import { ExpenseReceipts } from "@/components/expenses/ExpenseReceipts";
@@ -19,6 +20,8 @@ import { useLocale } from "@/context/LocaleContext";
 import { describeSavedConversion, enteredAmountOf } from "@/lib/fx/quoteLock";
 import { settlementAssetOf } from "@/lib/settlement/expenseAsset";
 import { shareBalance } from "@/lib/settlement/installments";
+import { calculateSplit } from "@/lib/split/calculator";
+import { Money as MoneyValue } from "@/lib/money";
 import { AssetReadinessPanel } from "@/components/onboarding/AssetReadinessPanel";
 
 interface ExpenseCardProps {
@@ -29,13 +32,17 @@ interface ExpenseCardProps {
 }
 
 export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }: ExpenseCardProps) {
+  const demo = useDemoMode();
   const [expanded, setExpanded] = useState(false);
   const [payingShareId, setPayingShareId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showVoidModal, setShowVoidModal] = useState(false);
   const [showCorrectModal, setShowCorrectModal] = useState(false);
+  const [editingAmount, setEditingAmount] = useState(false);
+  const [draftAmount, setDraftAmount] = useState(expense.totalAmount);
+  const [amountError, setAmountError] = useState<string | null>(null);
 
-  const { voidExpense, createCorrection } = useExpense();
+  const { voidExpense, createCorrection, updateExpense } = useExpense();
 
   const {
     payShare,
@@ -56,11 +63,37 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
     year: "numeric",
   });
   const isOwner =
-    !!currentUserPublicKey &&
-    !!payer?.walletAddress &&
-    payer.walletAddress.trim().toUpperCase() === currentUserPublicKey.trim().toUpperCase();
+    demo ||
+    (!!currentUserPublicKey &&
+      !!payer?.walletAddress &&
+      payer.walletAddress.trim().toUpperCase() === currentUserPublicKey.trim().toUpperCase());
 
   const isSettledOrPaid = isExpenseSettledOrPartiallyPaid(expense);
+  const settlementAsset = settlementAssetOf(expense);
+  const displayAsset = settlementAsset === "native" ? "XLM" : settlementAsset.split(":")[0];
+
+  const handleSaveAmount = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!updateExpense) return;
+    const parsed = MoneyValue.tryParse(draftAmount.trim());
+    if (!parsed || !parsed.isPositive()) {
+      setAmountError("Enter a positive amount.");
+      return;
+    }
+    const formattedAmount = parsed.format(7);
+    const nextShares = calculateSplit(
+      formattedAmount,
+      expense.members,
+      expense.paidByMemberId,
+      expense.splitMode,
+    );
+    await updateExpense(expense.id, {
+      totalAmount: formattedAmount,
+      shares: nextShares,
+    });
+    setAmountError(null);
+    setEditingAmount(false);
+  };
 
   // Exact: the saved entered amount, or an exact BigInt reconstruction for
   // rows saved before #323. Never float division.
@@ -134,7 +167,7 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
                 {expense.title}
               </p>
               <p className="text-xs text-[#AAA] leading-relaxed flex flex-wrap items-center gap-1">
-                <Money amount={expense.totalAmount} asset="XLM" />
+                <Money amount={expense.totalAmount} asset={displayAsset} />
                 {fiatAmount !== null && (
                   <>
                     <span>({t("expenses.agreedAs")}{" "}</span>
@@ -284,19 +317,65 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
 
                 <ExpenseReceipts
                   expenseId={expense.id}
-                  canUpload={isOwner && !expense.voided}
+                  canUpload={!demo && isOwner && !expense.voided}
                   currentUserPublicKey={currentUserPublicKey}
                 />
+
+                {demo && !expense.voided && !isSettledOrPaid && updateExpense && editingAmount && (
+                  <form
+                    onSubmit={handleSaveAmount}
+                    onClick={(event) => event.stopPropagation()}
+                    className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#E5E5E5] bg-[#FAFAFA] p-3"
+                  >
+                    <label htmlFor={`edit-amount-${expense.id}`} className="text-xs font-semibold text-[#0F0F14]">
+                      New {displayAsset} amount
+                    </label>
+                    <input
+                      id={`edit-amount-${expense.id}`}
+                      aria-label={`Edit amount for ${expense.title}`}
+                      type="number"
+                      min="0.0000001"
+                      step="0.0000001"
+                      value={draftAmount}
+                      onChange={(event) => setDraftAmount(event.target.value)}
+                      className="w-32 rounded-lg border border-[#D0D0D0] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F0F14]"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#0F0F14] px-3 py-1 text-xs font-bold text-[#2DD4BF]"
+                    >
+                      Save amount
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftAmount(expense.totalAmount);
+                        setAmountError(null);
+                        setEditingAmount(false);
+                      }}
+                      className="rounded-lg px-2 py-1 text-xs font-semibold text-[#666] hover:text-[#0F0F14]"
+                    >
+                      Cancel
+                    </button>
+                    {amountError && <p role="alert" className="w-full text-xs text-red-600">{amountError}</p>}
+                  </form>
+                )}
 
                 <ExpenseCardFooter
                   expense={expense}
                   isSettledOrPaid={isSettledOrPaid}
                   confirmDelete={confirmDelete}
                   canDelete={!!onDelete && isOwner && !isSettledOrPaid && !expense.voided}
+                  canEdit={demo && !expense.voided && !isSettledOrPaid && Boolean(updateExpense)}
                   showDeleteHint={!!onDelete && !expense.voided && !isSettledOrPaid}
                   onCancelDelete={() => setConfirmDelete(false)}
                   onConfirmDelete={() => onDelete?.(expense.id)}
                   onRequestDelete={() => setConfirmDelete(true)}
+                  onOpenEdit={() => {
+                    setDraftAmount(expense.totalAmount);
+                    setAmountError(null);
+                    setEditingAmount(true);
+                  }}
                   onOpenVoid={() => setShowVoidModal(true)}
                   onOpenCorrect={() => setShowCorrectModal(true)}
                 />
@@ -339,6 +418,7 @@ interface ExpenseCardFooterProps {
   onCancelDelete: () => void;
   onConfirmDelete: () => void;
   onRequestDelete: () => void;
+  onOpenEdit?: () => void;
   onOpenVoid: () => void;
   onOpenCorrect: () => void;
 }
@@ -353,6 +433,7 @@ function ExpenseCardFooter({
   onCancelDelete,
   onConfirmDelete,
   onRequestDelete,
+  onOpenEdit,
   onOpenVoid,
   onOpenCorrect,
 }: ExpenseCardFooterProps) {
@@ -426,6 +507,20 @@ function ExpenseCardFooter({
             >
               <Ban size={11} />
               Void
+            </button>
+          )}
+
+          {canEdit && onOpenEdit && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenEdit();
+              }}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#555] hover:text-[#0F0F14] transition-colors"
+            >
+              <Edit2 size={11} />
+              Edit amount
             </button>
           )}
 

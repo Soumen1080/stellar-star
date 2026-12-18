@@ -4,6 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Plus } from "lucide-react";
 import { AuthGuard } from "@/components/auth/AuthGuard";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
+import { OrphanedDemoTripAttachments } from "@/components/auth/DemoTrips";
 import { ConnectWalletButton } from "@/components/wallet/ConnectWalletButton";
 import { ExpenseEmptyState } from "@/components/expenses/ExpenseEmptyState";
 import { ExpenseForm } from "@/components/expenses/ExpenseForm";
@@ -16,6 +18,7 @@ import { useExpense } from "@/hooks/useExpense";
 import { useWallet } from "@/hooks/useWallet";
 
 export default function ExpensesPage() {
+  const demo = useDemoMode();
   const { publicKey } = useWallet();
   const { user } = useAuth();
   const { expenses, deleteExpense, isLoading, isOffline, expenseDrafts, syncExpenseDrafts, discardExpenseDraft } = useExpense();
@@ -86,6 +89,8 @@ export default function ExpensesPage() {
               You are currently viewing offline data. Some features may be unavailable.
             </div>
           )}
+
+          {demo && <OrphanedDemoTripAttachments expenses={expenses} />}
 
           {pendingExpenseDrafts.length > 0 && <section aria-label="Queued expense drafts" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
             <div className="mb-3 flex items-center justify-between gap-3">

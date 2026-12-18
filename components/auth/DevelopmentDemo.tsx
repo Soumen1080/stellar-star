@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAccessToken } from "@/lib/supabase/useSession";
 import { DemoTripsProvider, clearDemoTripsStorage } from "./DemoTrips";
+import { DemoExpensesProvider, clearDemoExpensesStorage } from "./DemoExpenses";
 
 const storageKey = "StellarStar:developmentDemo";
 const DemoContext = createContext<{ active: boolean; start: () => void } | null>(null);
@@ -40,6 +41,7 @@ export function DevelopmentDemo({ children }: { children: ReactNode }) {
     if (token) {
       setActive(false);
       clearDemoTripsStorage();
+      clearDemoExpensesStorage();
       try {
         sessionStorage.removeItem(storageKey);
       } catch {
@@ -60,6 +62,7 @@ export function DevelopmentDemo({ children }: { children: ReactNode }) {
   function toggle(next: boolean) {
     if (!next) {
       clearDemoTripsStorage();
+      clearDemoExpensesStorage();
     }
     try {
       if (next) sessionStorage.setItem(storageKey, "1");
@@ -78,7 +81,12 @@ export function DevelopmentDemo({ children }: { children: ReactNode }) {
         active={enabled && active}
         onStorageUnavailable={handleStorageUnavailable}
       >
-        {children}
+        <DemoExpensesProvider
+          active={enabled && active}
+          onStorageUnavailable={handleStorageUnavailable}
+        >
+          {children}
+        </DemoExpensesProvider>
       </DemoTripsProvider>
       {enabled && active && (
         <nav aria-label="Development demo" className="fixed bottom-4 left-4 z-40 flex flex-wrap items-center gap-3 rounded-xl bg-teal-950 px-4 py-3 text-xs font-semibold text-white shadow-lg print:hidden">

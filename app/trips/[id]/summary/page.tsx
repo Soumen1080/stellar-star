@@ -38,7 +38,7 @@ export default function TripSummaryPage() {
       </div>
     );
   }
-  if (!trip) return <TripNotFound />;
+  if (!trip) return <TripNotFound tripId={tripId} />;
 
   return (
     <AuthGuard>

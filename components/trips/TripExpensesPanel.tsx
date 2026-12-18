@@ -13,6 +13,7 @@ interface TripExpensesPanelProps {
   currentUserPublicKey?: string | null;
   /** Omitted when the trip's permissions do not let this viewer add expenses. */
   onAddExpense?: () => void;
+  onDeleteExpense?: (id: string) => void;
 }
 
 export function TripExpensesPanel({
@@ -21,6 +22,7 @@ export function TripExpensesPanel({
   members,
   currentUserPublicKey,
   onAddExpense,
+  onDeleteExpense,
 }: TripExpensesPanelProps) {
   return (
     <motion.div
@@ -55,6 +57,7 @@ export function TripExpensesPanel({
           tripId={tripId}
           members={members}
           currentUserPublicKey={currentUserPublicKey}
+          onDelete={onDeleteExpense}
         />
       )}
     </motion.div>

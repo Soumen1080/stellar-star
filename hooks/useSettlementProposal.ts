@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { useWallet } from "@/hooks/useWallet";
 import {
   buildProposalSnapshot,
@@ -25,6 +26,7 @@ import type { ExpenseDisputeRow } from "@/types/supabase";
 /** The trip's latest settlement proposal, evaluated against live expenses (#328). */
 export function useSettlementProposal(trip: Trip, expenses: Expense[]) {
   const { publicKey } = useWallet();
+  const demo = useDemoMode();
   const [proposal, setProposal] = useState<SettlementProposal | null>(null);
   const [responses, setResponses] = useState<ProposalResponse[]>([]);
   const [disputes, setDisputes] = useState<ExpenseDisputeRow[]>([]);
@@ -33,6 +35,14 @@ export function useSettlementProposal(trip: Trip, expenses: Expense[]) {
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
+    if (demo) {
+      setProposal(null);
+      setResponses([]);
+      setDisputes([]);
+      setDisputesReady(true);
+      setLoaded(true);
+      return;
+    }
     try {
       const [latest, currentDisputes] = await Promise.all([fetchLatestProposal(trip.id), listTripDisputes(trip.id)]);
       setProposal(latest?.proposal ?? null);
@@ -48,7 +58,7 @@ export function useSettlementProposal(trip: Trip, expenses: Expense[]) {
     } finally {
       setLoaded(true);
     }
-  }, [trip.id]);
+  }, [demo, trip.id]);
 
   useEffect(() => {
     void reload();

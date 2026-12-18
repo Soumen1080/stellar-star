@@ -50,13 +50,22 @@ export function TripCard({
   const canDelete = !!onDelete && isOwner;
   const canShowDeleteHint = !!onDelete && !isOwner;
 
-  const assetEntries = Object.entries(totalsByAsset);
+  const assetEntries = Object.entries(totalsByAsset).sort(([a], [b]) => a.localeCompare(b));
   let displayTotal: React.ReactNode = null;
-  if (assetEntries.length === 1) {
-    const asset = assetEntries[0][0] === "native" ? "XLM" : assetEntries[0][0].split(":")[0];
-    displayTotal = <Money amount={assetEntries[0][1]} asset={asset} />;
-  } else if (assetEntries.length > 1) {
-    displayTotal = "Mixed Assets";
+  if (assetEntries.length > 0) {
+    displayTotal = (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        {assetEntries.map(([assetKey, amount], idx) => {
+          const asset = assetKey === "native" ? "XLM" : assetKey.split(":")[0];
+          return (
+            <React.Fragment key={assetKey}>
+              {idx > 0 && <span aria-hidden="true">·</span>}
+              <Money amount={amount} asset={asset} />
+            </React.Fragment>
+          );
+        })}
+      </span>
+    );
   }
 
   return (

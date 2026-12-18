@@ -10,8 +10,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import type { TripContextType } from "@/context/TripContext";
-import type { Member } from "@/types/expense";
+import type { Expense, Member } from "@/types/expense";
 import type { Trip } from "@/types/trip";
 import {
   normalizePermissions,
@@ -27,7 +28,15 @@ import {
 } from "@/types/workspace";
 
 export const DEMO_TRIPS_STORAGE_KEY = "StellarStar:demoTrips";
+export const DEMO_PENDING_LINKS_STORAGE_KEY = "StellarStar:demoPendingTripLinks";
 const STORAGE_PROBE_KEY = "StellarStar:demoTripsProbe";
+
+export interface PendingDemoTripLink {
+  tripId: string;
+  expenseId: string;
+  expenseTitle?: string;
+  createdAt: string;
+}
 
 function isSessionStorageWritable(): boolean {
   try {
@@ -159,15 +168,81 @@ export function clearDemoTripsStorage(): void {
   try {
     if (typeof window !== "undefined" && window.sessionStorage) {
       window.sessionStorage.removeItem(DEMO_TRIPS_STORAGE_KEY);
+      window.sessionStorage.removeItem(DEMO_PENDING_LINKS_STORAGE_KEY);
     }
   } catch {
     /* Storage may be unavailable; in-memory state is cleared separately. */
   }
 }
 
+function normalizePendingLink(raw: unknown): PendingDemoTripLink | null {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as Partial<PendingDemoTripLink>;
+  const tripId = typeof candidate.tripId === "string" ? candidate.tripId.trim() : "";
+  const expenseId = typeof candidate.expenseId === "string" ? candidate.expenseId.trim() : "";
+  if (!tripId || !expenseId) return null;
+  return {
+    tripId,
+    expenseId,
+    expenseTitle:
+      typeof candidate.expenseTitle === "string" && candidate.expenseTitle.trim()
+        ? candidate.expenseTitle.trim()
+        : undefined,
+    createdAt:
+      typeof candidate.createdAt === "string" && candidate.createdAt
+        ? candidate.createdAt
+        : new Date().toISOString(),
+  };
+}
+
+function readPendingLinksFromStorage(): {
+  links: PendingDemoTripLink[];
+  storageAvailable: boolean;
+} {
+  if (!isSessionStorageWritable()) {
+    return { links: [], storageAvailable: false };
+  }
+  try {
+    const raw = window.sessionStorage.getItem(DEMO_PENDING_LINKS_STORAGE_KEY);
+    if (!raw) return { links: [], storageAvailable: true };
+    try {
+      const parsed = JSON.parse(raw);
+      const links = Array.isArray(parsed)
+        ? parsed
+            .map(normalizePendingLink)
+            .filter((link): link is PendingDemoTripLink => link !== null)
+        : [];
+      return { links, storageAvailable: true };
+    } catch {
+      return { links: [], storageAvailable: true };
+    }
+  } catch {
+    return { links: [], storageAvailable: false };
+  }
+}
+
+function writePendingLinksToStorage(links: PendingDemoTripLink[]): boolean {
+  try {
+    if (typeof window === "undefined" || !window.sessionStorage) return false;
+    if (links.length === 0) {
+      window.sessionStorage.removeItem(DEMO_PENDING_LINKS_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(DEMO_PENDING_LINKS_STORAGE_KEY, JSON.stringify(links));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface DemoTripsContextValue extends TripContextType {
   storageUnavailable: boolean;
   clearDemoTrips: () => void;
+  detachExpenseFromAllTrips: (expenseId: string) => void;
+  pendingTripLinks: PendingDemoTripLink[];
+  queuePendingTripLink: (tripId: string, expenseId: string, expenseTitle?: string) => void;
+  dismissPendingTripLink: (tripId: string, expenseId: string) => void;
+  removePendingLinksForExpense: (expenseId: string) => void;
 }
 
 const DemoTripsContext = createContext<DemoTripsContextValue | null>(null);
@@ -192,12 +267,15 @@ export function DemoTripsProvider({
   children,
 }: DemoTripsProviderProps) {
   const [trips, setTrips] = useState<Trip[]>([]);
+  const [pendingTripLinks, setPendingTripLinks] = useState<PendingDemoTripLink[]>([]);
   const [activeTripId, setActiveTripIdState] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [storageUnavailable, setStorageUnavailable] = useState(false);
 
   const tripsRef = useRef<Trip[]>(trips);
   tripsRef.current = trips;
+  const pendingLinksRef = useRef<PendingDemoTripLink[]>(pendingTripLinks);
+  pendingLinksRef.current = pendingTripLinks;
   const activeTripIdRef = useRef<string | null>(activeTripId);
   activeTripIdRef.current = activeTripId;
   const prevActiveRef = useRef(active);
@@ -213,19 +291,24 @@ export function DemoTripsProvider({
     if (active) {
       if (!prevActiveRef.current || !hydrated) {
         const { trips: stored, storageAvailable } = readDemoTripsFromStorage();
-        if (!storageAvailable) {
+        const pending = readPendingLinksFromStorage();
+        if (!storageAvailable || !pending.storageAvailable) {
           notifyStorageUnavailable();
         } else {
           setStorageUnavailable(false);
           setTrips(stored);
           tripsRef.current = stored;
+          setPendingTripLinks(pending.links);
+          pendingLinksRef.current = pending.links;
         }
         setHydrated(true);
       }
     } else if (prevActiveRef.current) {
       tripsRef.current = [];
+      pendingLinksRef.current = [];
       activeTripIdRef.current = null;
       setTrips([]);
+      setPendingTripLinks([]);
       setActiveTripIdState(null);
       setHydrated(false);
       clearDemoTripsStorage();
@@ -246,13 +329,79 @@ export function DemoTripsProvider({
     [notifyStorageUnavailable],
   );
 
+  const commitPendingLinks = useCallback(
+    (updater: (previous: PendingDemoTripLink[]) => PendingDemoTripLink[]) => {
+      const next = updater(pendingLinksRef.current);
+      pendingLinksRef.current = next;
+      setPendingTripLinks(next);
+      if (!writePendingLinksToStorage(next)) {
+        notifyStorageUnavailable();
+      }
+    },
+    [notifyStorageUnavailable],
+  );
+
   const clearDemoTrips = useCallback(() => {
     tripsRef.current = [];
+    pendingLinksRef.current = [];
     activeTripIdRef.current = null;
     setTrips([]);
+    setPendingTripLinks([]);
     setActiveTripIdState(null);
     clearDemoTripsStorage();
   }, []);
+
+  const queuePendingTripLink = useCallback(
+    (tripId: string, expenseId: string, expenseTitle?: string) => {
+      commitPendingLinks((previous) => {
+        if (previous.some((link) => link.tripId === tripId && link.expenseId === expenseId)) {
+          return previous;
+        }
+        return [
+          ...previous,
+          {
+            tripId,
+            expenseId,
+            expenseTitle: expenseTitle?.trim() || undefined,
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      });
+    },
+    [commitPendingLinks],
+  );
+
+  const dismissPendingTripLink = useCallback(
+    (tripId: string, expenseId: string) => {
+      commitPendingLinks((previous) =>
+        previous.filter((link) => !(link.tripId === tripId && link.expenseId === expenseId)),
+      );
+    },
+    [commitPendingLinks],
+  );
+
+  const removePendingLinksForExpense = useCallback(
+    (expenseId: string) => {
+      commitPendingLinks((previous) =>
+        previous.filter((link) => link.expenseId !== expenseId),
+      );
+    },
+    [commitPendingLinks],
+  );
+
+  const detachExpenseFromAllTrips = useCallback(
+    (expenseId: string) => {
+      commitTrips((previous) =>
+        previous.map((trip) =>
+          trip.expenseIds.includes(expenseId)
+            ? { ...trip, expenseIds: trip.expenseIds.filter((id) => id !== expenseId) }
+            : trip,
+        ),
+      );
+      removePendingLinksForExpense(expenseId);
+    },
+    [commitTrips, removePendingLinksForExpense],
+  );
 
   const setActiveTripId = useCallback((id: string | null) => {
     activeTripIdRef.current = id;
@@ -428,8 +577,9 @@ export function DemoTripsProvider({
             : t,
         ),
       );
+      dismissPendingTripLink(tripId, expenseId);
     },
-    [commitTrips],
+    [commitTrips, dismissPendingTripLink],
   );
 
   const settleTrip = useCallback(
@@ -446,13 +596,16 @@ export function DemoTripsProvider({
 
   const refresh = useCallback(async () => {
     const { trips: stored, storageAvailable } = readDemoTripsFromStorage();
-    if (!storageAvailable) {
+    const pending = readPendingLinksFromStorage();
+    if (!storageAvailable || !pending.storageAvailable) {
       notifyStorageUnavailable();
       return;
     }
     setStorageUnavailable(false);
     tripsRef.current = stored;
+    pendingLinksRef.current = pending.links;
     setTrips(stored);
+    setPendingTripLinks(pending.links);
   }, [notifyStorageUnavailable]);
 
   const value = useMemo<DemoTripsContextValue>(
@@ -476,6 +629,11 @@ export function DemoTripsProvider({
       refresh,
       storageUnavailable,
       clearDemoTrips,
+      detachExpenseFromAllTrips,
+      pendingTripLinks,
+      queuePendingTripLink,
+      dismissPendingTripLink,
+      removePendingLinksForExpense,
     }),
     [
       trips,
@@ -495,6 +653,11 @@ export function DemoTripsProvider({
       refresh,
       storageUnavailable,
       clearDemoTrips,
+      detachExpenseFromAllTrips,
+      pendingTripLinks,
+      queuePendingTripLink,
+      dismissPendingTripLink,
+      removePendingLinksForExpense,
     ],
   );
 
@@ -507,4 +670,106 @@ export function DemoTripsProvider({
 
 export function useDemoTrips(): DemoTripsContextValue | null {
   return useContext(DemoTripsContext);
+}
+
+interface OrphanedDemoTripAttachmentsProps {
+  expenses: Expense[];
+  missingTripId?: string;
+}
+
+/**
+ * Recovery UI shown when a saved demo expense was queued for attachment to a
+ * trip that disappeared before the link could be recorded.
+ */
+export function OrphanedDemoTripAttachments({
+  expenses,
+  missingTripId,
+}: OrphanedDemoTripAttachmentsProps) {
+  const demoTrips = useDemoTrips();
+  const [selectedTargets, setSelectedTargets] = useState<Record<string, string>>({});
+
+  if (!demoTrips) return null;
+
+  const tripIds = new Set(demoTrips.trips.map((trip) => trip.id));
+  const orphaned = demoTrips.pendingTripLinks.filter((link) => {
+    if (missingTripId && link.tripId !== missingTripId) return false;
+    return !tripIds.has(link.tripId);
+  });
+
+  if (orphaned.length === 0) return null;
+
+  return (
+    <div
+      role="status"
+      className="mb-6 w-full max-w-lg rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left text-sm text-amber-950"
+    >
+      <p className="font-bold">Some saved demo expenses need a trip</p>
+      <ul className="mt-2 space-y-3">
+        {orphaned.map((link) => {
+          const expense = expenses.find((item) => item.id === link.expenseId);
+          const label = expense?.title ?? link.expenseTitle ?? "Saved expense";
+          const fallbackTarget = demoTrips.trips[0]?.id ?? "";
+          const targetId = selectedTargets[link.expenseId] ?? fallbackTarget;
+          return (
+            <li
+              key={`${link.tripId}:${link.expenseId}`}
+              className="rounded-xl border border-amber-200 bg-white p-3 text-xs"
+            >
+              <p className="font-semibold text-[#0F0F14]">
+                “{label}” was saved, but its target trip no longer exists.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {demoTrips.trips.length > 0 && (
+                  <>
+                    <select
+                      aria-label={`Attach ${label} to another trip`}
+                      value={targetId}
+                      onChange={(event) =>
+                        setSelectedTargets((prev) => ({
+                          ...prev,
+                          [link.expenseId]: event.target.value,
+                        }))
+                      }
+                      className="rounded-lg border border-[#DDD] bg-white px-2 py-1 text-xs text-[#0F0F14]"
+                    >
+                      {demoTrips.trips.map((trip) => (
+                        <option key={trip.id} value={trip.id}>
+                          {trip.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!targetId) return;
+                        void demoTrips.addExpenseToTrip(targetId, link.expenseId).then(() => {
+                          demoTrips.dismissPendingTripLink(link.tripId, link.expenseId);
+                        });
+                      }}
+                      className="rounded-lg bg-[#0F0F14] px-3 py-1 font-bold text-[#2DD4BF]"
+                    >
+                      Attach to trip
+                    </button>
+                  </>
+                )}
+                <Link
+                  href="/expenses"
+                  className="rounded-lg border border-[#E5E5E5] px-2.5 py-1 font-semibold text-[#0F0F14] hover:bg-[#F5F5F5]"
+                >
+                  View in Expenses
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => demoTrips.dismissPendingTripLink(link.tripId, link.expenseId)}
+                  className="px-2 py-1 font-semibold text-amber-800 underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }

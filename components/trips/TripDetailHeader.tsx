@@ -1,5 +1,6 @@
 "use client";
 
+import React from "react";
 import { CalendarDays, CheckCheck, Copy, Edit2, LayoutTemplate, ReceiptText, Trash2, Users } from "lucide-react";
 import { TripMembersList } from "@/components/trips/TripMembersList";
 import type { Expense } from "@/types/expense";
@@ -57,18 +58,23 @@ export function TripDetailHeader({
   const shares = expenses.flatMap((expense) => expense.shares);
   const paidShares = shares.filter((share) => share.paid).length;
 
-  const assetEntries = Object.entries(totalsByAsset);
+  const assetEntries = Object.entries(totalsByAsset).sort(([a], [b]) => a.localeCompare(b));
   let displayTotal: React.ReactNode = null;
-  if (assetEntries.length === 1) {
-    const asset = assetEntries[0][0] === "native" ? "XLM" : assetEntries[0][0].split(":")[0];
+  if (assetEntries.length > 0) {
     displayTotal = (
-      <>
-        <MoneyDisplay amount={assetEntries[0][1]} asset={asset} />
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        {assetEntries.map(([assetKey, amount], idx) => {
+          const asset = assetKey === "native" ? "XLM" : assetKey.split(":")[0];
+          return (
+            <React.Fragment key={assetKey}>
+              {idx > 0 && <span aria-hidden="true">·</span>}
+              <MoneyDisplay amount={amount} asset={asset} />
+            </React.Fragment>
+          );
+        })}
         <span> total</span>
-      </>
+      </span>
     );
-  } else if (assetEntries.length > 1) {
-    displayTotal = "Mixed Assets total";
   }
 
   const dates = formatTripDates(trip.startsOn, trip.endsOn);
