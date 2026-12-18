@@ -96,6 +96,73 @@ After deployment:
 - Confirm CI badge resolves in README.
 - Confirm repo settings enforce checks on PRs (manual GitHub setting).
 
+### 5.1 Scheduled maintenance
+
+Set `CRON_SECRET` and `SUPABASE_SERVICE_ROLE_KEY` on the production deployment. Vercel
+sends an authenticated `GET` to the configured production path on the UTC schedule.
+The production CI gate checks the paths, methods, cadences and authentication in
+`__tests__/security/scheduledJobs.test.ts`. [Vercel Cron Jobs](https://vercel.com/docs/schedules/cron-jobs)
+
+| Job | Purpose | Production path and cadence (UTC) | Methods and authentication | Completion evidence |
+| --- | --- | --- | --- | --- |
+| Idempotency retention cleanup | Redact expired replay data and purge expired audit records and stale claims | `/api/idempotency/cleanup`, daily at 04:15 (`15 4 * * *`) | `GET` for Cron, `POST` also supported. `Authorization: Bearer $CRON_SECRET` | Runtime log `[idempotency:cleanup]` with `event: run-succeeded`, request ID and purge counts |
+| Settlement reconciliation | Verify due settlements and repair missing records under queue leases | `/api/settlement/reconciliation-worker/cron`, every five minutes (`*/5 * * * *`) | `GET` with `Authorization: Bearer $CRON_SECRET` | Scheduled row in `reconciliation_worker_runs` with `outcome = 'succeeded'`, or matching `[reconciliation:run]` log |
+
+To find the last successful cleanup, open the Vercel project's **Observability → Schedules → Cron Jobs**, select **View Logs** for the cleanup path, and find the latest `run-succeeded` event. Zero values for `redacted`, `deleted` and `stalePendingDeleted` indicate a successful sweep with no database work. A `run-failed` event or a non-2xx response requires investigation. [Vercel Cron Job logs](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs#cron-jobs-logs)
+
+To find the last successful scheduled reconciliation, query Supabase as an operator.
+
+```sql
+SELECT request_id, worker_id, finished_at, processed, recorded, error_count
+FROM public.reconciliation_worker_runs
+WHERE trigger = 'schedule' AND outcome = 'succeeded'
+ORDER BY finished_at DESC
+LIMIT 1;
+```
+
+A completed row with `processed = 0` means the worker ran with no due jobs. Check
+`error_count` even for successful runs, since individual jobs can fail and be retried.
+If the run row is missing, look for `run-recorded` in the logs since persistence can fail
+after the batch finishes. A missing start and completion for the expected slot, after
+checking the correct production deployment and log window, suggests it never reached
+the worker. A `run-started` event with no matching completion can indicate an active or
+interrupted invocation.
+
+#### Recover a missed run
+
+For example, if the 12:05 UTC reconciliation has no start or completion by the next
+scheduled slot, check the production Cron path, deployment, and runtime logs for a
+miss or a 401, 404, or 5xx. Fix the schedule, credentials, or backend first. Check
+for a newer successful run and confirm any remaining work before running a catch-up.
+
+Before invoking either job, check its recent `run-started` events and match each
+request ID against completion or failure (also check the manual worker route logs for
+reconciliation). Wait for any active invocation to finish or reach its function
+timeout. For reconciliation, also check for active claims.
+
+```sql
+SELECT lease_owner, count(*) AS active_claims, max(lease_expires_at) AS latest_expiry
+FROM public.reconciliation_queue
+WHERE lease_token IS NOT NULL AND lease_expires_at > now()
+GROUP BY lease_owner;
+```
+
+Let live leases finish or expire. The next pass recovers expired claims automatically.
+If work remains and no worker is active, wait for the next scheduled invocation or
+send one authenticated `GET` to the affected production path. Use the production
+secret from the operator's secret store and keep it out of logs and shell history.
+
+```sh
+curl --fail-with-body --silent --show-error \
+  --header "Authorization: Bearer ${CRON_SECRET}" \
+  "${PRODUCTION_URL}${JOB_PATH}"
+```
+
+Verify the new request ID and completion evidence. Both jobs process bounded batches.
+After a cleanup rerun, verify the retention counts and repeat only if expired rows
+remain and the preceding pass has finished. For reconciliation, leave outstanding
+scheduled retries in the queue and let the normal worker recover them.
+
 ## 6. Release Documentation Pack
 
 Before submission or mainnet promotion, verify:

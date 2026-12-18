@@ -46,6 +46,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify maintenance schedules and scheduler authentication
+        run: npm test -- --runInBand __tests__/security/scheduledJobs.test.ts
+
       - name: Verify Mainnet Go/No-Go Gate (P0 Checklist & Approval Record)
         run: npm run gate:check
 
