@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "package": "settlex-contract",
+  "sorobanSdkVersion": "21.7.7",
+  "contracts": {
+    "settlement": {
+      "interfaceVersion": 3,
+      "storageVersion": 3,
+      "minSupportedStorageVersion": 2,
+      "attestationDomain": "stellarstar.settlement.attestation.v1",
+      "abiChecksum": "3fc37a0f20645bd67f1627d91750430dec4f05a75f9a7dcec0e6c3d015db2192",
+      "storageChecksum": "a6ed0fec28fddd5910d64858f260eaf36c9aa7b47d27eb184f143fafe486f62c"
+    },
+    "pool": {
+      "interfaceVersion": 2,
+      "storageVersion": 2,
+      "minSupportedStorageVersion": 1,
+      "abiChecksum": "07cd880a51a8c7be03d59a59a802822a4e6a0732f433f9c3ad94d3175073e4f2",
+      "storageChecksum": "ea524298e1b4ae5dc6f601ed30454c67b556c354e302bf66ec52e96a636038c0"
+    }
+  },
+  "deployments": {
+    "TESTNET": {
+      "settlementContractId": "CBS2BJQ4ZC2ZSAZ5XS47BGC6Q7VTMJA4SE2PVHFXGXAZI5ES6H645WHO",
+      "poolContractId": "CB3Q76LAK4F7FZZ47ZMSQ5OEBW4I2O4F373K7N6EWW6GEXC5GZ26K7L7",
+      "wasmSha256": "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
+      "interfaceVersion": 3,
+      "storageVersion": 3,
+      "poolInterfaceVersion": 2,
+      "poolStorageVersion": 2
+    },
+    "PUBLIC": {
+      "settlementContractId": null,
+      "poolContractId": null,
+      "wasmSha256": "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
+      "interfaceVersion": 3,
+      "storageVersion": 3,
+      "poolInterfaceVersion": 2,
+      "poolStorageVersion": 2
+    }
+  },
+  "governance": {
+    "multisig": {
+      "requiredSigners": 2,
+      "totalSigners": 3,
+      "minTimelockSeconds": 3600,
+      "approvals": [
+        {
+          "signer": "@contracts-lead",
+          "role": "Contracts Lead",
+          "proposalId": 1,
+          "approvedAt": "2026-11-19T12:00:00Z",
+          "targetWasmSha256": "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
+          "interfaceVersion": 3,
+          "storageVersion": 3
+        },
+        {
+          "signer": "@security-lead",
+          "role": "Security Lead",
+          "proposalId": 1,
+          "approvedAt": "2026-11-19T13:15:00Z",
+          "targetWasmSha256": "d4b8e2194c776fa3528b17cebf33df0175b902eb7483842cbb105e165463f109",
+          "interfaceVersion": 3,
+          "storageVersion": 3
+        }
+      ]
+    },
+    "migration": {
+      "previousInterfaceVersion": 3,
+      "previousStorageVersion": 3,
+      "breakingAbiOrStorageChange": false,
+      "migrationRehearsed": true,
+      "migrationDoc": "docs/MULTI_ASSET_SETTLEMENT_MIGRATION.md"
+    }
+  }
+}

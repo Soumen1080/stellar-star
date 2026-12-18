@@ -37,6 +37,16 @@ export enum ContractErrorCode {
   AssetMismatch = 14,
   UnknownStorageVersion = 15,
   InvalidSignerSet = 16,
+  GovernanceNotConfigured = 17,
+  InvalidTimelock = 18,
+  ProposalNotFound = 19,
+  ProposalAlreadyFinalized = 20,
+  DuplicateApproval = 21,
+  InsufficientApprovals = 22,
+  TimelockNotElapsed = 23,
+  UnauthorizedGovernanceSigner = 24,
+  MigrationRequired = 25,
+  NoRollbackTarget = 26,
 }
 
 /**

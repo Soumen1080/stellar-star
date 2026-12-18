@@ -84,6 +84,11 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Cache cargo registry and build output
         uses: actions/cache@v4
         with:
@@ -97,7 +102,17 @@ jobs:
 
       - name: Run contract tests
         working-directory: contract
-        run: cargo test
+        run: cargo test --locked
+
+      - name: Verify Soroban release governance (CON-03)
+        run: node scripts/govern-soroban-release.mjs verify --evidence-out release/evidence/soroban-governance.json
+
+      - name: Upload Soroban governance evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-evidence-soroban-governance
+          path: release/evidence/soroban-governance.json
+          retention-days: 90
 
       - name: Record contract evidence
         shell: bash

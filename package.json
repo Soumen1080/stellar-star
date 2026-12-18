@@ -29,6 +29,7 @@
     "release:scorecard": "tsx scripts/release-scorecard.ts evaluate",
     "release:evidence": "tsx scripts/release-scorecard.ts collect",
     "release:audit:verify": "tsx scripts/release-scorecard.ts verify-audit",
+    "contract:govern": "node scripts/govern-soroban-release.mjs verify",
     "config:validate": "node scripts/validate-config.js",
     "db:check": "node scripts/check-supabase.mjs",
     "db:migrate": "node scripts/migrate.mjs",
