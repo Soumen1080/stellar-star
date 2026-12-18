@@ -40,7 +40,7 @@ Implementation: [`lib/release/scorecard.ts`](../lib/release/scorecard.ts) (pure 
 | PERF-02 | performance | Evidence `performance`: p95 ≤ 800 ms, error rate ≤ 1 %, max age 14 days | Yes |
 | SEC-01 | security | Every finding row in `SECURITY_AUDIT_REPORT.md` is **FIXED** | No |
 | SEC-02 | security | Evidence `security-build`: the wallet-bypass build gate passed, max age 1 day | No |
-| BAK-01 | backups | Evidence `restore-drill`: drill passed, tampering detected, RTO ≤ 30 min, max age 7 days | Yes |
+| BAK-01 | backups | Evidence `restore-drill`: encryption verified, PITR DB/storage inventory/outbox recovered in isolation, trips/receipts/audits/jobs reconciled, RPO ≤ 5 min, RTO ≤ 30 min, max age 7 days | Yes |
 | BAK-02 | backups | Evidence `backup-snapshot`: a verified backup no older than 26 hours | Yes |
 | DEP-01 | dependencies | Every declared dependency is locked with an integrity hash; no `*`, `latest` or `>=` ranges | No |
 | DEP-02 | dependencies | Evidence `npm-audit`: zero critical or high advisories in production dependencies, max age 1 day | Yes |
