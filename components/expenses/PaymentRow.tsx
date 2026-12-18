@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { ExternalLink, ReceiptIcon } from "lucide-react";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import type { SplitShare } from "@/types/expense";
 import { formatAddress } from "@/lib/utils";
 import { STELLAR_EXPLORER } from "@/lib/utils/constants";
@@ -59,6 +60,7 @@ export function PaymentRow({
   onDepositPool,
   paymentRequest,
 }: PaymentRowProps) {
+  const demo = useDemoMode();
   const [showReceipt, setShowReceipt] = useState(false);
   const [partialOpen, setPartialOpen] = useState(false);
   const [partialAmount, setPartialAmount] = useState("");
@@ -175,6 +177,24 @@ export function PaymentRow({
               <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-[#2DD4BF]/30 text-[#134E4A] rounded-full">
                 Paid
               </span>
+            ) : demo && !isPayerRow ? (
+              <div className="flex items-center gap-1.5">
+                <PayButton
+                  amount={remaining}
+                  recipientName={share.name}
+                  onClick={() => undefined}
+                  disabled
+                  size="sm"
+                />
+                <button
+                  type="button"
+                  disabled
+                  aria-label="Deposit to pool (unavailable in demo mode)"
+                  className="text-[11px] font-semibold text-[#888] border border-[#E5E5E5] px-2 py-1 rounded-lg opacity-50 cursor-not-allowed"
+                >
+                  Deposit to pool
+                </button>
+              </div>
             ) : isMyRow ? (
               <PayButton
                 amount={remaining}
@@ -232,7 +252,7 @@ export function PaymentRow({
         )}
 
         {/* Pay part of the share (#325) */}
-        {isMyRow && !share.paid && onPay && share.walletAddress && (
+        {!demo && isMyRow && !share.paid && onPay && share.walletAddress && (
           <div className="pl-11">
             {partialOpen ? (
               <form
@@ -301,7 +321,7 @@ export function PaymentRow({
         )}
 
         {/* Pool balance display for the connected user */}
-        {isMyRow && !share.paid && poolBalance !== undefined && (
+        {!demo && isMyRow && !share.paid && poolBalance !== undefined && (
           <div className="pl-11 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs border-t border-[#F5F5F5] pt-2">
             <span className="text-[#666]">
               Contract pool:{" "}
@@ -336,7 +356,7 @@ export function PaymentRow({
         )}
 
         {/* Payment request / QR - only if unpaid, owed to a payer with a wallet */}
-        {!share.paid && !isPayerRow && payerWalletAddress && (
+        {!demo && !share.paid && !isPayerRow && payerWalletAddress && (
           <div className="pl-11">
             {paymentRequest ? (
               <PaymentRequestToggle

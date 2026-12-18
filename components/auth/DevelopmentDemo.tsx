@@ -8,10 +8,47 @@ import { DemoTripsProvider, clearDemoTripsStorage } from "./DemoTrips";
 import { DemoExpensesProvider, clearDemoExpensesStorage } from "./DemoExpenses";
 
 const storageKey = "StellarStar:developmentDemo";
-const DemoContext = createContext<{ active: boolean; start: () => void } | null>(null);
+const DemoContext = createContext<{ active: boolean; start: () => void; exit: () => void } | null>(null);
 
 export function useDemoMode() {
   return useContext(DemoContext)?.active ?? false;
+}
+
+export function useDemoExit(): (() => void) | null {
+  const demo = useContext(DemoContext);
+  return demo?.active ? demo.exit : null;
+}
+
+export function DemoBoundaryNotice({
+  action,
+  className = "",
+}: {
+  action: string;
+  className?: string;
+}) {
+  const demo = useDemoMode();
+  const exitDemo = useDemoExit();
+  if (!demo) return null;
+
+  return (
+    <div
+      role="status"
+      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs text-teal-950 ${className}`.trim()}
+    >
+      <span>
+        <strong>Demo mode:</strong> {action} require a real signed-in account.
+      </span>
+      {exitDemo && (
+        <button
+          type="button"
+          onClick={exitDemo}
+          className="shrink-0 font-bold text-teal-900 underline hover:text-teal-700"
+        >
+          Exit demo
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function DemoButton() {
@@ -76,7 +113,7 @@ export function DevelopmentDemo({ children }: { children: ReactNode }) {
   }
 
   return (
-    <DemoContext.Provider value={enabled ? { active, start: () => toggle(true) } : null}>
+    <DemoContext.Provider value={enabled ? { active, start: () => toggle(true), exit: () => toggle(false) } : null}>
       <DemoTripsProvider
         active={enabled && active}
         onStorageUnavailable={handleStorageUnavailable}

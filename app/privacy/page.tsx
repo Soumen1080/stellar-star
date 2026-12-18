@@ -7,6 +7,7 @@ import { Shield, Lock, Database, Trash2, Download, AlertTriangle, CheckCircle2, 
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import { useAuth } from "@/context/AuthContext";
+import { useDemoMode, DemoBoundaryNotice } from "@/components/auth/DevelopmentDemo";
 import { useAccessToken } from "@/lib/supabase/useSession";
 import { useWallet } from "@/hooks/useWallet";
 import { useToast } from "@/components/ui/Toast";
@@ -14,6 +15,7 @@ import { clearAllPendingOnChainForWallet } from "@/lib/utils/pendingOnChain";
 import { createIdempotencyKeyHolder, idempotencyHeaders } from "@/lib/idempotency/client";
 
 export default function PrivacyPage() {
+  const demo = useDemoMode();
   const { user, signOut } = useAuth();
   const token = useAccessToken();
   const { isConnected, publicKey, disconnect } = useWallet();
@@ -24,6 +26,10 @@ export default function PrivacyPage() {
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExportData = async () => {
+    if (demo) {
+      toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to export your data.");
+      return;
+    }
     if (!token) {
       toastError("Authentication Required", "Please sign in with your wallet to export your data.");
       return;
@@ -58,6 +64,10 @@ export default function PrivacyPage() {
   const deleteKey = useRef(createIdempotencyKeyHolder());
 
   const handleDeleteAccount = async () => {
+    if (demo) {
+      toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to delete your account.");
+      return;
+    }
     if (!token) {
       toastError("Authentication Required", "Please sign in with your wallet to delete your account.");
       return;
@@ -251,6 +261,11 @@ export default function PrivacyPage() {
             your connected wallet.
           </p>
 
+          <DemoBoundaryNotice
+            action="Account data export and account deletion"
+            className="mb-6"
+          />
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Export Panel */}
             <div className="p-5 border border-[#EBEBEB] rounded-xl bg-[#FAFAFA] flex flex-col justify-between">
@@ -264,8 +279,8 @@ export default function PrivacyPage() {
               </div>
               <button
                 onClick={handleExportData}
-                disabled={isExporting}
-                className="w-full py-2.5 px-4 bg-white border border-[#D5D5D5] hover:bg-[#F2F2F2] text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2"
+                disabled={demo || isExporting}
+                className="w-full py-2.5 px-4 bg-white border border-[#D5D5D5] hover:bg-[#F2F2F2] text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isExporting ? "Generating Export..." : "Download Data Archive"}
               </button>
@@ -285,8 +300,12 @@ export default function PrivacyPage() {
 
               {!confirmDelete ? (
                 <button
-                  onClick={() => setConfirmDelete(true)}
-                  className="w-full py-2.5 px-4 bg-white border border-red-200 hover:bg-red-50 text-red-600 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2"
+                  onClick={() => {
+                    if (demo) return;
+                    setConfirmDelete(true);
+                  }}
+                  disabled={demo}
+                  className="w-full py-2.5 px-4 bg-white border border-red-200 hover:bg-red-50 text-red-600 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Request Account Deletion
                 </button>
@@ -296,8 +315,8 @@ export default function PrivacyPage() {
                   <div className="flex gap-2">
                     <button
                       onClick={handleDeleteAccount}
-                      disabled={isDeleting}
-                      className="flex-1 py-2 px-3 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg transition-colors"
+                      disabled={demo || isDeleting}
+                      className="flex-1 py-2 px-3 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isDeleting ? "Deleting..." : "Confirm Delete"}
                     </button>

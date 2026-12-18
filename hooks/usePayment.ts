@@ -14,6 +14,7 @@ import {
 import { fetchAttestation } from "@/lib/settlement/settleOnChain";
 import { signXDR } from "@/lib/freighter";
 import { useWallet } from "@/hooks/useWallet";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { useLocale } from "@/context/LocaleContext";
 import { formatMoney } from "@/lib/money/format";
 import { useExpense } from "@/hooks/useExpense";
@@ -97,6 +98,7 @@ export type { PendingOnChainRecord };
 // ---------------------------------------------------------------------------
 
 export function usePayment({ expenseId }: UsePaymentOpts) {
+  const demo = useDemoMode();
   const { publicKey, refreshBalance, network } = useWallet();
   const { markSharePaid, recordShareInstallment } = useExpense();
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
@@ -180,7 +182,7 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
-    if (!publicKey) return;
+    if (demo || !publicKey) return;
 
     // 1. Device-agnostic reconciliation: check Supabase settlement intents (read-only without wallet popup)
     reconcilePendingIntentsForWallet(publicKey, undefined, { allowActiveSubmission: false }).then((results) => {
@@ -238,7 +240,7 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
   // ---------------------------------------------------------------------------
 
   const loadPoolBalance = useCallback(async () => {
-    if (!publicKey) {
+    if (demo || !publicKey) {
       setPoolBalance(null);
       return;
     }
@@ -249,7 +251,7 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
       console.error("Failed to load pool balance:", err);
       setPoolBalance(null);
     }
-  }, [publicKey]);
+  }, [demo, publicKey]);
 
   useEffect(() => {
     loadPoolBalance();
@@ -257,6 +259,14 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
 
   const depositPool = useCallback(
     async (amountXlm: string) => {
+      if (demo) {
+        setPaymentState({
+          status: "blocked",
+          message: "Pool deposits are unavailable in demo mode. Exit demo mode to sign with your wallet.",
+        });
+        toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to deposit into the pool.");
+        return false;
+      }
       if (!publicKey) {
         toastError("Wallet not connected", "Please connect your Freighter wallet first.");
         return false;
@@ -288,7 +298,7 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
         setDepositLoading(false);
       }
     },
-    [publicKey, loadPoolBalance, toastError, toastSuccess, locale],
+    [demo, publicKey, loadPoolBalance, toastError, toastSuccess, locale],
   );
 
   // ---------------------------------------------------------------------------
@@ -305,6 +315,13 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
   // ---------------------------------------------------------------------------
 
   const retryOnChainRecord = useCallback(async () => {
+    if (demo) {
+      setPaymentState({
+        status: "blocked",
+        message: "On-chain recording is unavailable in demo mode. Exit demo mode to continue.",
+      });
+      return;
+    }
     if (!pendingOnChain) return;
     const requestId = createRequestId();
 
@@ -422,6 +439,15 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
 
   const payShare = useCallback(
     async ({ share: givenShare, expenseTitle, payerWalletAddress, tripId, amount }: PayShareParams) => {
+      if (demo) {
+        setPaymentState({
+          status: "blocked",
+          message: "Demo mode is active. Exit demo mode to sign payments with your wallet.",
+        });
+        toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to pay.");
+        return;
+      }
+
       const requestId = createRequestId();
 
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -869,6 +895,7 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
     }
     },
     [
+      demo,
       publicKey,
       expenseId,
       markSharePaid,

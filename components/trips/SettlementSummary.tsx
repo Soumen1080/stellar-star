@@ -14,6 +14,7 @@ import { buildPaymentTransaction, trimToMemoBytes } from "@/lib/stellar/buildTra
 import { submitSignedTransaction } from "@/lib/stellar/submitTransaction";
 import { signXDR } from "@/lib/freighter";
 import { useWallet } from "@/hooks/useWallet";
+import { useDemoMode, DemoBoundaryNotice } from "@/components/auth/DevelopmentDemo";
 import { useExpense } from "@/hooks/useExpense";
 import { useToast } from "@/components/ui/Toast";
 import { parseAssetKey, assetKey, isNative } from "@/lib/stellar/assets";
@@ -124,6 +125,7 @@ function NetPaymentRow({
   /** How the trip's settlement proposal governs this payment (#328). */
   gate: ProposalPaymentGate;
 }) {
+  const demo = useDemoMode();
   const { publicKey } = useWallet();
   const {
     paymentState,
@@ -168,6 +170,7 @@ function NetPaymentRow({
   const readinessKey = `${publicKey ?? ""}:${payment.fromWallet ?? ""}:${payment.toWallet ?? ""}:${payment.asset}:${payment.amount}`;
 
   const canPay =
+    !demo &&
     publicKey &&
     payment.toWallet &&
     isIdle &&
@@ -384,6 +387,7 @@ export function SettlementSummary({ trip, expenses, onChainEvents = [] }: Settle
 
   return (
     <div className="space-y-2">
+      <DemoBoundaryNotice action="On-chain settlements and pool deposits" className="mb-2" />
       <SettlementProposalPanel state={proposalState} hasOutstanding={netPayments.length > 0} expenses={expenses} />
 
       <FirstSettlementChecklist
