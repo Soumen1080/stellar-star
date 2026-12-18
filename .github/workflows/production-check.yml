@@ -58,6 +58,16 @@ jobs:
       - name: Assert No E2E Wallet Bypass in Production Bundle (P0 Security)
         run: npm run test:security-build
 
+      - name: Scan repository for exposed secrets (SEC-03)
+        run: npm run supply-chain:secrets -- --evidence-out release/evidence/secret-scan.json
+
+      - name: Upload secret-scan evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-evidence-secret-scan
+          path: release/evidence/secret-scan.json
+          retention-days: 90
+
       # Evidence for scorecard requirement SEC-02 (#447). Only reached when the
       # gate above passed, so its existence is the proof.
       - name: Record security-build evidence
@@ -97,7 +107,7 @@ jobs:
 
       - name: Run contract tests
         working-directory: contract
-        run: cargo test
+        run: cargo test --locked
 
       - name: Record contract evidence
         shell: bash
@@ -197,6 +207,10 @@ jobs:
     needs: [p0-release-gate, production-readiness, contract-evidence]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout
@@ -218,6 +232,27 @@ jobs:
           # this step, decides whether they block.
           npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json" || true
           npm run release:evidence -- --name npm-audit --source "npm audit --omit=dev --json" --from "$RUNNER_TEMP/npm-audit.json"
+
+      - name: Generate and verify SBOMs & signed provenance (DEP-04)
+        run: |
+          npm run supply-chain:provenance -- --out-dir release/supply-chain --evidence-out release/evidence/supply-chain-provenance.json
+          npm run supply-chain:verify -- --bundle-dir release/supply-chain
+
+      - name: Attest SLSA build provenance & SBOM via Sigstore
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/supply-chain/sbom.cdx.json
+            release/supply-chain/sbom.spdx.json
+            release/supply-chain/provenance.slsa.json
+
+      - name: Attest CycloneDX SBOM via Sigstore
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: release/supply-chain/provenance.slsa.json
+          sbom-path: release/supply-chain/sbom.cdx.json
 
       - name: Collect restore-drill evidence (BAK-01)
         run: node scripts/recovery-drill.mjs --evidence-out release/evidence/restore-drill.json
@@ -254,6 +289,7 @@ jobs:
           path: |
             release/out/
             release/evidence/
+            release/supply-chain/
             release/exceptions.json
           retention-days: 90
 

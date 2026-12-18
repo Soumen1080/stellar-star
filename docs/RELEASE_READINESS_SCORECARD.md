@@ -40,10 +40,13 @@ Implementation: [`lib/release/scorecard.ts`](../lib/release/scorecard.ts) (pure 
 | PERF-02 | performance | Evidence `performance`: p95 ≤ 800 ms, error rate ≤ 1 %, max age 14 days | Yes |
 | SEC-01 | security | Every finding row in `SECURITY_AUDIT_REPORT.md` is **FIXED** | No |
 | SEC-02 | security | Evidence `security-build`: the wallet-bypass build gate passed, max age 1 day | No |
-| BAK-01 | backups | Evidence `restore-drill`: encryption verified, PITR DB/storage inventory/outbox recovered in isolation, trips/receipts/audits/jobs reconciled, RPO ≤ 5 min, RTO ≤ 30 min, max age 7 days | Yes |
+| SEC-03 | security | Evidence `secret-scan`: zero critical exposed secrets or signing keys, max age 1 day | No |
+| BAK-01 | backups | Evidence `restore-drill`: drill passed, tampering detected, RTO ≤ 30 min, max age 7 days | Yes |
 | BAK-02 | backups | Evidence `backup-snapshot`: a verified backup no older than 26 hours | Yes |
 | DEP-01 | dependencies | Every declared dependency is locked with an integrity hash; no `*`, `latest` or `>=` ranges | No |
 | DEP-02 | dependencies | Evidence `npm-audit`: zero critical or high advisories in production dependencies, max age 1 day | Yes |
+| DEP-03 | dependencies | Cargo lockfile (`contract/Cargo.lock`) pins Soroban crates with SHA-256 checksums | No |
+| DEP-04 | dependencies | Evidence `supply-chain-provenance`: SBOMs generated, locks enforced, and DSSE provenance verified, max age 1 day | No |
 | SLO-01 | slos | Evidence `slos`: window ≥ 28 days, availability ≥ 99.9 %, error budget ≥ 0 | Yes |
 | CON-01 | contracts | Deployed WASM SHA-256 recorded in the security audit report | No |
 | CON-02 | contracts | Evidence `contracts`: `cargo test` passed on the release commit, max age 1 day | No |
@@ -72,8 +75,10 @@ it is missing, unparsable, mislabelled, dated in the future, or older than the r
 | Evidence | Produced by | Where |
 | :--- | :--- | :--- |
 | `security-build` | `npm run test:security-build` | CI (`p0-release-gate`) |
-| `contracts` | `cargo test` | CI (`contract-evidence`) |
+| `secret-scan` | `npm run supply-chain:secrets -- --evidence-out …` | CI (`p0-release-gate`) |
+| `contracts` | `cargo test --locked` | CI (`contract-evidence`) |
 | `npm-audit` | `npm audit --omit=dev --json` | CI (`release-scorecard`) |
+| `supply-chain-provenance` | `npm run supply-chain:provenance -- --evidence-out …` | CI (`release-scorecard`) |
 | `restore-drill` | `node scripts/recovery-drill.mjs --evidence-out …` | CI (`release-scorecard`) |
 | `performance` | Release-candidate load test (`data.p95Ms`, `data.errorRate`, `data.commit`) | Committed by @sre-lead |
 | `slos` | Production SLO window export | Committed by @sre-lead |
