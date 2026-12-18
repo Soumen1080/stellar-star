@@ -113,21 +113,21 @@ npm run db:staging:rebuild
 
 ## 5. Recovery Rehearsal Drill
 
-A recovery rehearsal drill proves that a sampled dataset containing trips, expense history, invitations, and settlement intents recovers with 100% fidelity.
+A recovery rehearsal drill proves in isolation (temp sandbox directory, zero mutation of production stores) that database snapshots + WAL, encrypted object storage, audit hash chains, and outbox/reconciliation queues recover and reconcile with 100% fidelity (Issues #308 & #480).
 
 ### Running the Drill:
 
 ```bash
 npm run db:drill
+node scripts/recovery-drill.mjs --evidence-out release/evidence/restore-drill.json
 ```
 
 ### Drill Verification Steps:
-1. **Sampled Trip**: Proves that trip metadata, member arrays, and wallet permissions recover identically.
-2. **Expense History**: Proves that multi-share expenses, custom/equal splits, version numbers, and settlement flags recover identically.
-3. **Trip Invitation**: Proves that token hashes, member roles, and expiration timestamps recover identically.
-4. **Settlement Intent**: Proves that correlation IDs (`request_id`), Stellar transaction hashes (`tx_hash`), ledger sequence numbers, and on-chain verification flags recover identically.
-5. **Cross-Referential Integrity**: Asserts foreign key consistency between intents, expenses, invites, and trips.
-6. **Tamper Detection**: Deliberately mutates encrypted ciphertext and confirms that AES-256-GCM authentication tag validation halts restore immediately.
+1. **Encrypted Verification**: Verifies AES-256-GCM DB archive round-trip, wrong-key rejection, ciphertext tamper detection, and object AAD (`storage_path:key_id`) binding.
+2. **Isolated Point-in-Time DB Restore (PITR)**: Replays ordered WAL commits up to `targetRecoveryTime`, discards post-target mutations, and measures database RPO (`rpoSeconds`).
+3. **Isolated Object Inventory Restore**: Restores `object_encryption_keys`, `private_object_metadata`, `expense_receipts`, and encrypted object blobs into an isolated sandbox, verifying ciphertext/plaintext SHA-256 checksums.
+4. **Isolated Outbox & Queue Recovery**: Restores `transactional_outbox` and `reconciliation_queue`, reclaims expired worker leases, enforces deduplication keys, and completes job reconciliation without duplicate dispatch.
+5. **Audit Ledger & Cross-Entity Reconciliation**: Verifies `privileged_audit_log` hash chaining, `audit_integrity_anchors` Merkle roots, and cross-referential reconciliation across sampled trips, receipts, audits, and jobs while measuring execution RTO (`rtoMs`).
 
 ---
 

@@ -89,8 +89,16 @@ stellar contract build \
   --manifest-path contract/Cargo.toml \
   --package settlex-contract \
   --optimize
+WASM_SHA256=$(sha256sum "$WASM_PATH" | awk '{print $1}')
 echo "  [OK] Build succeeded: $WASM_PATH"
+echo "  [OK] WASM SHA-256: $WASM_SHA256"
 echo ""
+
+if command -v npx >/dev/null 2>&1 && [[ -f "release/soroban-releases.json" ]]; then
+  echo "▸ Running Soroban release governance pre-flight check..."
+  npx tsx scripts/govern-soroban-release.ts --network TESTNET || echo "  [WARN] Update release/soroban-releases.json before mainnet promotion."
+  echo ""
+fi
 
 # ── Step 2: Resolve Deployer Address ──────────────────────────────────────────
 CURRENT_STEP="Resolving deployer public address"
@@ -246,6 +254,11 @@ echo "NEXT_PUBLIC_POOL_TOKEN_ID=$TOKEN_CONTRACT_ID"
 echo "NEXT_PUBLIC_SETTLEMENT_ASSET_ID=$TOKEN_CONTRACT_ID"
 echo "NEXT_PUBLIC_SETTLEMENT_ORACLE_PUBLIC_KEYS=$ORACLE_PUBLIC_KEYS"
 echo "NEXT_PUBLIC_SETTLEMENT_ORACLE_THRESHOLD=2"
+echo "NEXT_PUBLIC_EXPECTED_CONTRACT_ID=$SETTLEMENT_CONTRACT_ID"
+echo "NEXT_PUBLIC_EXPECTED_POOL_CONTRACT_ID=$POOL_CONTRACT_ID"
+echo "NEXT_PUBLIC_EXPECTED_WASM_SHA256=$WASM_SHA256"
+echo "NEXT_PUBLIC_EXPECTED_ABI_VERSION=3"
+echo "NEXT_PUBLIC_EXPECTED_STORAGE_VERSION=3"
 echo ""
 
 echo "Attestation Oracle (SERVER-ONLY SECRET)"

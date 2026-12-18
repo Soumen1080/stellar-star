@@ -44,9 +44,11 @@ Implementation: [`lib/release/scorecard.ts`](../lib/release/scorecard.ts) (pure 
 | BAK-02 | backups | Evidence `backup-snapshot`: a verified backup no older than 26 hours | Yes |
 | DEP-01 | dependencies | Every declared dependency is locked with an integrity hash; no `*`, `latest` or `>=` ranges | No |
 | DEP-02 | dependencies | Evidence `npm-audit`: zero critical or high advisories in production dependencies, max age 1 day | Yes |
+| DEP-03 | dependencies | Evidence `supply-chain`: CycloneDX SBOM, signed SLSA provenance, lockfiles, and secret/advisory gates pass, max age 1 day | No |
 | SLO-01 | slos | Evidence `slos`: window ≥ 28 days, availability ≥ 99.9 %, error budget ≥ 0 | Yes |
 | CON-01 | contracts | Deployed WASM SHA-256 recorded in the security audit report | No |
 | CON-02 | contracts | Evidence `contracts`: `cargo test` passed on the release commit, max age 1 day | No |
+| CON-03 | contracts | Evidence `soroban-governance`: ABI/storage versions, multisig/timelock, and upgrade/revert simulation pass, max age 1 day | No |
 | RB-01 | rollback | Runbook has a rollback section | No |
 | RB-02 | rollback | Forward-compatible database rollback procedure is documented | No |
 | RB-03 | rollback | Evidence `rollback-plan`: names the previous release commit and a verifier, rehearsed within 30 days | Yes |
@@ -72,8 +74,10 @@ it is missing, unparsable, mislabelled, dated in the future, or older than the r
 | Evidence | Produced by | Where |
 | :--- | :--- | :--- |
 | `security-build` | `npm run test:security-build` | CI (`p0-release-gate`) |
-| `contracts` | `cargo test` | CI (`contract-evidence`) |
+| `contracts` | `cargo test --locked` | CI (`contract-evidence`) |
+| `soroban-governance` | `npm run contract:govern -- --evidence-out …` | CI (`contract-evidence`) |
 | `npm-audit` | `npm audit --omit=dev --json` | CI (`release-scorecard`) |
+| `supply-chain` | `npm run supply-chain:check -- --evidence-out …` | CI (`release-scorecard`) |
 | `restore-drill` | `node scripts/recovery-drill.mjs --evidence-out …` | CI (`release-scorecard`) |
 | `performance` | Release-candidate load test (`data.p95Ms`, `data.errorRate`, `data.commit`) | Committed by @sre-lead |
 | `slos` | Production SLO window export | Committed by @sre-lead |

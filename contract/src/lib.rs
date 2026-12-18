@@ -101,12 +101,23 @@ pub enum DataKey {
     UsedNonce(BytesN<32>),
 }
 
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractReleaseInfo {
+    pub abi_version: u32,
+    pub storage_version: u32,
+}
+
 const LEDGERS_PER_DAY:        u32 = 17_280;
 const STORAGE_BUMP_THRESHOLD: u32 = LEDGERS_PER_DAY * 30;
 const STORAGE_BUMP_AMOUNT:    u32 = LEDGERS_PER_DAY * 365;
 /// Bumped from 1: `record_payment` gained a mandatory attestation argument and
 /// instance storage gained the oracle key and settlement asset.
 const CONTRACT_VERSION:       u32 = 3;
+/// Explicit interface (ABI) version exposed for release governance verification.
+const ABI_VERSION:            u32 = 3;
+/// Oldest storage layout version eligible for `migrate_storage`.
+const MIN_COMPATIBLE_STORAGE_VERSION: u32 = 2;
 const MAX_ID_LEN:             u32 = 64;
 const MAX_TX_HASH_LEN:        u32 = 128;
 const MAX_AMOUNT_STROOPS:     i128 = 10_000_000_000_000_000;
@@ -469,6 +480,62 @@ impl SettleXContract {
     pub fn is_paid(env: Env, expense_id: String, member: Address) -> bool {
         let key = DataKey::ExpensePaid(expense_id, member);
         env.storage().persistent().has(&key)
+    }
+
+    /// Storage layout version currently recorded in contract instance storage.
+    pub fn get_version(env: Env) -> u32 {
+        let version: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::Version)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
+        if version > CONTRACT_VERSION {
+            panic_with_error!(&env, ContractError::UnknownStorageVersion);
+        }
+        version
+    }
+
+    /// Interface (ABI) version compiled into this contract WASM.
+    pub fn get_abi_version(_env: Env) -> u32 {
+        ABI_VERSION
+    }
+
+    /// Combined ABI and storage release metadata for pre-flight verification.
+    pub fn get_release_info(env: Env) -> ContractReleaseInfo {
+        ContractReleaseInfo {
+            abi_version: ABI_VERSION,
+            storage_version: Self::get_version(env),
+        }
+    }
+
+    /// Admin-gated idempotent storage migration for compatible prior releases.
+    pub fn migrate_storage(env: Env) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized));
+        admin.require_auth();
+
+        let version = Self::get_version(env.clone());
+        if version < MIN_COMPATIBLE_STORAGE_VERSION {
+            panic_with_error!(&env, ContractError::VersionMismatch);
+        }
+        if version == CONTRACT_VERSION {
+            return;
+        }
+
+        if !env.storage().instance().has(&DataKey::PoolContract)
+            || !env.storage().instance().has(&DataKey::OracleSigners)
+            || !env.storage().instance().has(&DataKey::OracleThreshold)
+            || !env.storage().instance().has(&DataKey::SettlementAsset)
+        {
+            panic_with_error!(&env, ContractError::NotInitialized);
+        }
+
+        env.storage().instance().set(&DataKey::Version, &CONTRACT_VERSION);
+        env.storage().instance().extend_ttl(STORAGE_BUMP_THRESHOLD, STORAGE_BUMP_AMOUNT);
+        env.events().publish((symbol_short!("stx_mig"),), (version, CONTRACT_VERSION));
     }
 }
 
@@ -1346,5 +1413,45 @@ mod test {
         signers.push_back(key.clone());
         signers.push_back(key);
         client.set_oracle_signers(&signers, &2u32);
+    }
+
+    #[test]
+    fn test_release_version_and_abi_exposed() {
+        setup!(env, client, _contract_id, _pool_client, _token_addr, _token_admin_client);
+        assert_eq!(client.get_version(), CONTRACT_VERSION);
+        assert_eq!(client.get_abi_version(), ABI_VERSION);
+        assert_eq!(
+            client.get_release_info(),
+            ContractReleaseInfo {
+                abi_version: ABI_VERSION,
+                storage_version: CONTRACT_VERSION,
+            }
+        );
+    }
+
+    #[test]
+    fn test_migrate_storage_upgrades_compatible_version_idempotently() {
+        setup!(env, client, contract_id, _pool_client, _token_addr, _token_admin_client);
+        env.as_contract(&contract_id, || {
+            env.storage().instance().set(&DataKey::Version, &2_u32);
+        });
+        assert_eq!(client.get_version(), 2);
+
+        client.migrate_storage();
+        assert_eq!(client.get_version(), CONTRACT_VERSION);
+
+        // Idempotent second call
+        client.migrate_storage();
+        assert_eq!(client.get_version(), CONTRACT_VERSION);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #9)")]
+    fn test_migrate_storage_rejects_incompatible_v1_storage() {
+        setup!(env, client, contract_id, _pool_client, _token_addr, _token_admin_client);
+        env.as_contract(&contract_id, || {
+            env.storage().instance().set(&DataKey::Version, &1_u32);
+        });
+        client.migrate_storage();
     }
 }

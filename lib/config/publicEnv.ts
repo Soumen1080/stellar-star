@@ -31,6 +31,11 @@ const publicEnv = {
   get settlementOraclePublicKeys() { return process.env.NEXT_PUBLIC_SETTLEMENT_ORACLE_PUBLIC_KEYS; },
   get settlementOraclePublicKey()  { return process.env.NEXT_PUBLIC_SETTLEMENT_ORACLE_PUBLIC_KEY; },
   get settlementOracleThreshold()  { return process.env.NEXT_PUBLIC_SETTLEMENT_ORACLE_THRESHOLD; },
+  get expectedContractId()     { return process.env.NEXT_PUBLIC_EXPECTED_CONTRACT_ID; },
+  get expectedPoolContractId() { return process.env.NEXT_PUBLIC_EXPECTED_POOL_CONTRACT_ID; },
+  get expectedWasmSha256()     { return process.env.NEXT_PUBLIC_EXPECTED_WASM_SHA256; },
+  get expectedAbiVersion()     { return process.env.NEXT_PUBLIC_EXPECTED_ABI_VERSION; },
+  get expectedStorageVersion() { return process.env.NEXT_PUBLIC_EXPECTED_STORAGE_VERSION; },
 };
 
 export type PublicEnv = {

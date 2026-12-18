@@ -1,0 +1,100 @@
+name: Dependency Updates & Compatibility Scan
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "contract/Cargo.toml"
+      - "contract/Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility-scan:
+    name: Lockfile, Compatibility & Supply-Chain Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-key
+      SUPABASE_JWT_SECRET: dev-local-jwt-secret-not-for-production-use
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Enforce reproducible npm install (npm ci)
+        run: npm ci
+
+      - name: Compatibility — Type check, Lint & Unit Tests
+        run: |
+          npx tsc --noEmit
+          npm run lint
+          npm test -- --runInBand
+          npm run openapi:check
+          npm run config:validate
+
+      - name: Compatibility — Locked Cargo contract test suite
+        working-directory: contract
+        run: cargo test --locked
+
+      - name: Check provenance signing key availability
+        id: provenance-key
+        env:
+          PROVENANCE_SIGNING_PRIVATE_KEY: ${{ secrets.PROVENANCE_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$(printf '%s' "$PROVENANCE_SIGNING_PRIVATE_KEY" | tr -d '[:space:]')" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Supply-Chain SBOM, Signed Provenance & Advisory/Secret Gate
+        if: steps.provenance-key.outputs.configured == 'true'
+        env:
+          PROVENANCE_SIGNING_PRIVATE_KEY: ${{ secrets.PROVENANCE_SIGNING_PRIVATE_KEY }}
+          PROVENANCE_SIGNING_PUBLIC_KEY: ${{ secrets.PROVENANCE_SIGNING_PUBLIC_KEY }}
+        run: npm run supply-chain:check -- --out-dir release/out --evidence-out release/evidence/supply-chain.json
+
+      - name: Supply-Chain SBOM & Advisory/Secret Gate (Unsigned Run)
+        if: steps.provenance-key.outputs.configured != 'true'
+        run: npm run supply-chain:check -- --skip-provenance --out-dir release/out --evidence-out release/evidence/supply-chain.json
+
+      - name: Upload Dependency Scan & Signed Provenance Artifacts
+        if: ${{ !cancelled() && steps.provenance-key.outcome == 'success' && steps.provenance-key.outputs.configured == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-compatibility-artifacts-${{ github.run_id }}
+          path: |
+            release/out/sbom.cdx.json
+            release/out/provenance.intoto.json
+            release/evidence/supply-chain.json
+          retention-days: 90
+
+      - name: Upload Dependency Scan Artifacts
+        if: ${{ !cancelled() && steps.provenance-key.outcome == 'success' && steps.provenance-key.outputs.configured != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-compatibility-artifacts-${{ github.run_id }}
+          path: |
+            release/out/sbom.cdx.json
+            release/evidence/supply-chain.json
+          retention-days: 90
