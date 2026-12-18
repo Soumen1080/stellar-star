@@ -153,6 +153,11 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       # Without a cache every run recompiles the whole soroban-sdk dependency
       # tree from scratch, which dominates this job's runtime.
       - name: Cache cargo registry and build output
@@ -169,6 +174,9 @@ jobs:
       - name: Run contract tests
         working-directory: contract
         run: cargo test --locked
+
+      - name: Verify Soroban release governance (ABI, storage, multisig & metadata)
+        run: npm run contract:govern
 
   # The database schema is reachable two ways — `supabase-setup.sql` for a fresh
   # project and `migrations/` for an existing one — and they must agree. The

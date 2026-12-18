@@ -145,12 +145,21 @@ pub struct PoolMigrationEventV1 {
     pub timestamp: u64,
 }
 
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolReleaseInfo {
+    pub interface_version:             u32,
+    pub storage_version:               u32,
+    pub min_supported_storage_version: u32,
+}
+
 const LEDGERS_PER_DAY: u32 = 17_280;
 const STORAGE_BUMP_THRESHOLD: u32 = LEDGERS_PER_DAY * 30;
 const STORAGE_BUMP_AMOUNT: u32 = LEDGERS_PER_DAY * 365;
 
 /// Storage layout version this code writes.
 const CONTRACT_VERSION: u32 = 2;
+const INTERFACE_VERSION: u32 = 2;
 
 /// The oldest layout this code can read and migrate from.
 ///
@@ -351,6 +360,18 @@ impl SettlementPoolContract {
     /// The layout version currently in storage.
     pub fn get_version(env: Env) -> u32 {
         Self::stored_version(&env)
+    }
+
+    pub fn get_interface_version(_env: Env) -> u32 {
+        INTERFACE_VERSION
+    }
+
+    pub fn get_release_info(env: Env) -> PoolReleaseInfo {
+        PoolReleaseInfo {
+            interface_version: INTERFACE_VERSION,
+            storage_version: Self::stored_version(&env),
+            min_supported_storage_version: MIN_SUPPORTED_VERSION,
+        }
     }
 
     pub fn get_config(env: Env) -> PoolConfig {
@@ -1085,5 +1106,17 @@ mod migration_test {
         // Old credit in A intact, new credit in B alongside it.
         assert_eq!(client.balance_of_asset(&member, &token_a), 1_000_000);
         assert_eq!(client.balance_of_asset(&member, &token_b), 2_000_000);
+    }
+
+    #[test]
+    fn test_pool_release_info_versions() {
+        v1_pool!(env, client, _contract_id, admin, token_a, _token_admin_a);
+        let settlement = Address::generate(&env);
+        client.init_pool(&admin, &settlement, &token_a);
+        assert_eq!(client.get_interface_version(), INTERFACE_VERSION);
+        let info = client.get_release_info();
+        assert_eq!(info.interface_version, INTERFACE_VERSION);
+        assert_eq!(info.storage_version, CONTRACT_VERSION);
+        assert_eq!(info.min_supported_storage_version, MIN_SUPPORTED_VERSION);
     }
 }

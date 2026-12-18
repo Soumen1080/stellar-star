@@ -35,6 +35,26 @@ pub enum ContractError {
     /// Storage carries a version newer than this code knows how to read.
     UnknownStorageVersion = 15,
     InvalidSignerSet = 16,
+    /// Release governance multisig/timelock has not been configured.
+    GovernanceNotConfigured = 17,
+    /// Timelock duration is below the minimum safe delay.
+    InvalidTimelock = 18,
+    /// No upgrade proposal matches the requested proposal ID.
+    ProposalNotFound = 19,
+    /// Upgrade proposal was already executed or cancelled.
+    ProposalAlreadyFinalized = 20,
+    /// Governance signer already approved this proposal.
+    DuplicateApproval = 21,
+    /// Proposal lacks the required multisig approval threshold.
+    InsufficientApprovals = 22,
+    /// Proposal timelock window has not elapsed yet.
+    TimelockNotElapsed = 23,
+    /// Caller is not in the configured governance signer set.
+    UnauthorizedGovernanceSigner = 24,
+    /// Breaking ABI/storage upgrade requires an explicit migration plan flag.
+    MigrationRequired = 25,
+    /// No previous WASM hash is recorded for rollback.
+    NoRollbackTarget = 26,
 }
 
 #[contracttype]
@@ -80,6 +100,66 @@ pub struct OracleConfigEventV1 {
 }
 
 #[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractReleaseInfo {
+    pub interface_version:             u32,
+    pub storage_version:               u32,
+    pub min_supported_storage_version: u32,
+    pub active_wasm_hash:              BytesN<32>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GovernanceConfig {
+    pub signers:       Vec<Address>,
+    pub threshold:     u32,
+    pub timelock_secs: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpgradeProposal {
+    pub id:                       u64,
+    pub target_wasm_hash:         BytesN<32>,
+    pub target_interface_version: u32,
+    pub target_storage_version:   u32,
+    pub migration_required:       bool,
+    pub approvals:                Vec<Address>,
+    pub execute_after:            u64,
+    pub rollback_wasm_hash:       BytesN<32>,
+    pub executed:                 bool,
+    pub cancelled:                bool,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct MigrationEventV1 {
+    pub from_version: u32,
+    pub to_version:   u32,
+    pub timestamp:    u64,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct UpgradeProposedEventV1 {
+    pub proposal_id:              u64,
+    pub target_interface_version: u32,
+    pub target_storage_version:   u32,
+    pub execute_after:            u64,
+    pub migration_required:       bool,
+}
+
+#[contracttype]
+#[derive(Clone)]
+pub struct UpgradeExecutedEventV1 {
+    pub proposal_id:              u64,
+    pub target_wasm_hash:         BytesN<32>,
+    pub rollback_wasm_hash:       BytesN<32>,
+    pub executed_by:              Address,
+    pub timestamp:                u64,
+}
+
+#[contracttype]
 pub enum DataKey {
     TripPayments(String),
     ExpensePaid(String, Address),
@@ -99,14 +179,25 @@ pub enum DataKey {
     SettlementAsset,
     /// Burned attestation nonces. Presence == already consumed.
     UsedNonce(BytesN<32>),
+    /// Multisig addresses authorised to govern contract upgrades and rollbacks.
+    GovernanceSigners,
+    GovernanceThreshold,
+    GovernanceTimelockSecs,
+    PendingUpgrade,
+    NextProposalId,
+    ActiveWasmHash,
+    PreviousWasmHash,
 }
 
-const LEDGERS_PER_DAY:        u32 = 17_280;
-const STORAGE_BUMP_THRESHOLD: u32 = LEDGERS_PER_DAY * 30;
-const STORAGE_BUMP_AMOUNT:    u32 = LEDGERS_PER_DAY * 365;
+const LEDGERS_PER_DAY:             u32 = 17_280;
+const STORAGE_BUMP_THRESHOLD:      u32 = LEDGERS_PER_DAY * 30;
+const STORAGE_BUMP_AMOUNT:         u32 = LEDGERS_PER_DAY * 365;
 /// Bumped from 1: `record_payment` gained a mandatory attestation argument and
 /// instance storage gained the oracle key and settlement asset.
-const CONTRACT_VERSION:       u32 = 3;
+const CONTRACT_VERSION:            u32 = 3;
+const INTERFACE_VERSION:           u32 = 3;
+const MIN_SUPPORTED_STORAGE_VERSION: u32 = 2;
+const MIN_GOVERNANCE_TIMELOCK_SECS: u64 = 60;
 const MAX_ID_LEN:             u32 = 64;
 const MAX_TX_HASH_LEN:        u32 = 128;
 const MAX_AMOUNT_STROOPS:     i128 = 10_000_000_000_000_000;
@@ -469,6 +560,319 @@ impl SettleXContract {
     pub fn is_paid(env: Env, expense_id: String, member: Address) -> bool {
         let key = DataKey::ExpensePaid(expense_id, member);
         env.storage().persistent().has(&key)
+    }
+
+    // ── Release Versioning, Migration & Multisig/Timelock Governance (#482) ──
+
+    pub fn get_version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::Version)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NotInitialized))
+    }
+
+    pub fn get_interface_version(_env: Env) -> u32 {
+        INTERFACE_VERSION
+    }
+
+    pub fn get_release_info(env: Env) -> ContractReleaseInfo {
+        let storage_version = Self::get_version(env.clone());
+        let active_wasm_hash = env
+            .storage()
+            .instance()
+            .get(&DataKey::ActiveWasmHash)
+            .unwrap_or_else(|| BytesN::from_array(&env, &[0u8; 32]));
+        ContractReleaseInfo {
+            interface_version: INTERFACE_VERSION,
+            storage_version,
+            min_supported_storage_version: MIN_SUPPORTED_STORAGE_VERSION,
+            active_wasm_hash,
+        }
+    }
+
+    /// Migrates storage from supported prior layout versions (`v2`) to `CONTRACT_VERSION`.
+    /// Idempotent when already at `CONTRACT_VERSION`. Rejects un-migratable (`< v2`) or
+    /// future (`> CONTRACT_VERSION`) layouts so unsafe storage mismatches never proceed silently.
+    pub fn migrate(env: Env) {
+        let current = Self::get_version(env.clone());
+        if current > CONTRACT_VERSION {
+            panic_with_error!(&env, ContractError::UnknownStorageVersion);
+        }
+        if current < MIN_SUPPORTED_STORAGE_VERSION {
+            panic_with_error!(&env, ContractError::VersionMismatch);
+        }
+        if current == CONTRACT_VERSION {
+            return;
+        }
+
+        // Verify required v2/v3 instance entries are present before promoting storage version.
+        let has_admin = env.storage().instance().has(&DataKey::Admin);
+        let has_pool = env.storage().instance().has(&DataKey::PoolContract);
+        let has_signers = env.storage().instance().has(&DataKey::OracleSigners);
+        let has_asset = env.storage().instance().has(&DataKey::SettlementAsset);
+        if !has_admin || !has_pool || !has_signers || !has_asset {
+            panic_with_error!(&env, ContractError::NotInitialized);
+        }
+
+        env.storage().instance().set(&DataKey::Version, &CONTRACT_VERSION);
+        env.storage().instance().extend_ttl(STORAGE_BUMP_THRESHOLD, STORAGE_BUMP_AMOUNT);
+        env.events().publish(
+            (symbol_short!("stx_mig"),),
+            MigrationEventV1 {
+                from_version: current,
+                to_version: CONTRACT_VERSION,
+                timestamp: env.ledger().timestamp(),
+            },
+        );
+    }
+
+    fn validate_governance_signers(env: &Env, signers: &Vec<Address>, threshold: u32) {
+        if signers.len() == 0 || threshold == 0 || threshold > signers.len() {
+            panic_with_error!(env, ContractError::InvalidSignerSet);
+        }
+        for i in 0..signers.len() {
+            let s = signers.get(i).unwrap();
+            for j in 0..i {
+                if s == signers.get(j).unwrap() {
+                    panic_with_error!(env, ContractError::InvalidSignerSet);
+                }
+            }
+        }
+    }
+
+    pub fn configure_release_governance(
+        env:              Env,
+        signers:          Vec<Address>,
+        threshold:        u32,
+        timelock_secs:    u64,
+        active_wasm_hash: BytesN<32>,
+    ) {
+        let _admin = Self::require_admin(&env);
+        Self::validate_governance_signers(&env, &signers, threshold);
+        if timelock_secs < MIN_GOVERNANCE_TIMELOCK_SECS {
+            panic_with_error!(&env, ContractError::InvalidTimelock);
+        }
+
+        env.storage().instance().set(&DataKey::GovernanceSigners, &signers);
+        env.storage().instance().set(&DataKey::GovernanceThreshold, &threshold);
+        env.storage().instance().set(&DataKey::GovernanceTimelockSecs, &timelock_secs);
+        env.storage().instance().set(&DataKey::ActiveWasmHash, &active_wasm_hash);
+        if !env.storage().instance().has(&DataKey::NextProposalId) {
+            env.storage().instance().set(&DataKey::NextProposalId, &1_u64);
+        }
+        env.storage().instance().extend_ttl(STORAGE_BUMP_THRESHOLD, STORAGE_BUMP_AMOUNT);
+    }
+
+    pub fn get_governance_config(env: Env) -> GovernanceConfig {
+        Self::require_version(&env);
+        let signers: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceSigners)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::GovernanceNotConfigured));
+        let threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceThreshold)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::GovernanceNotConfigured));
+        let timelock_secs: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceTimelockSecs)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::GovernanceNotConfigured));
+        GovernanceConfig {
+            signers,
+            threshold,
+            timelock_secs,
+        }
+    }
+
+    fn require_governance_signer(env: &Env, actor: &Address) -> GovernanceConfig {
+        let cfg = Self::get_governance_config(env.clone());
+        if !cfg.signers.iter().any(|s| s == *actor) {
+            panic_with_error!(env, ContractError::UnauthorizedGovernanceSigner);
+        }
+        actor.require_auth();
+        cfg
+    }
+
+    pub fn propose_upgrade(
+        env:                      Env,
+        proposer:                 Address,
+        target_wasm_hash:         BytesN<32>,
+        target_interface_version: u32,
+        target_storage_version:   u32,
+        migration_required:       bool,
+    ) -> u64 {
+        let cfg = Self::require_governance_signer(&env, &proposer);
+        let breaking =
+            target_interface_version != INTERFACE_VERSION || target_storage_version != CONTRACT_VERSION;
+        if breaking && !migration_required {
+            panic_with_error!(&env, ContractError::MigrationRequired);
+        }
+
+        let proposal_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextProposalId)
+            .unwrap_or(1_u64);
+        let rollback_wasm_hash: BytesN<32> = env
+            .storage()
+            .instance()
+            .get(&DataKey::ActiveWasmHash)
+            .unwrap_or_else(|| BytesN::from_array(&env, &[0u8; 32]));
+        let execute_after = env.ledger().timestamp() + cfg.timelock_secs;
+
+        let mut approvals = Vec::new(&env);
+        approvals.push_back(proposer);
+
+        let proposal = UpgradeProposal {
+            id: proposal_id,
+            target_wasm_hash,
+            target_interface_version,
+            target_storage_version,
+            migration_required,
+            approvals,
+            execute_after,
+            rollback_wasm_hash,
+            executed: false,
+            cancelled: false,
+        };
+
+        env.storage().instance().set(&DataKey::PendingUpgrade, &proposal);
+        env.storage().instance().set(&DataKey::NextProposalId, &(proposal_id + 1));
+        env.storage().instance().extend_ttl(STORAGE_BUMP_THRESHOLD, STORAGE_BUMP_AMOUNT);
+
+        env.events().publish(
+            (symbol_short!("upg_prop"), proposal_id),
+            UpgradeProposedEventV1 {
+                proposal_id,
+                target_interface_version,
+                target_storage_version,
+                execute_after,
+                migration_required,
+            },
+        );
+
+        proposal_id
+    }
+
+    pub fn approve_upgrade(env: Env, signer: Address, proposal_id: u64) -> u32 {
+        let _cfg = Self::require_governance_signer(&env, &signer);
+        let mut proposal: UpgradeProposal = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingUpgrade)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::ProposalNotFound));
+
+        if proposal.id != proposal_id {
+            panic_with_error!(&env, ContractError::ProposalNotFound);
+        }
+        if proposal.executed || proposal.cancelled {
+            panic_with_error!(&env, ContractError::ProposalAlreadyFinalized);
+        }
+        if proposal.approvals.iter().any(|s| s == signer) {
+            panic_with_error!(&env, ContractError::DuplicateApproval);
+        }
+
+        proposal.approvals.push_back(signer);
+        let count = proposal.approvals.len();
+        env.storage().instance().set(&DataKey::PendingUpgrade, &proposal);
+        env.storage().instance().extend_ttl(STORAGE_BUMP_THRESHOLD, STORAGE_BUMP_AMOUNT);
+        count
+    }
+
+    pub fn execute_upgrade(env: Env, executor: Address, proposal_id: u64, apply_wasm: bool) {
+        let cfg = Self::require_governance_signer(&env, &executor);
+        let mut proposal: UpgradeProposal = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingUpgrade)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::ProposalNotFound));
+
+        if proposal.id != proposal_id {
+            panic_with_error!(&env, ContractError::ProposalNotFound);
+        }
+        if proposal.executed || proposal.cancelled {
+            panic_with_error!(&env, ContractError::ProposalAlreadyFinalized);
+        }
+        if proposal.approvals.len() < cfg.threshold {
+            panic_with_error!(&env, ContractError::InsufficientApprovals);
+        }
+        if env.ledger().timestamp() < proposal.execute_after {
+            panic_with_error!(&env, ContractError::TimelockNotElapsed);
+        }
+
+        let prev_wasm: BytesN<32> = env
+            .storage()
+            .instance()
+            .get(&DataKey::ActiveWasmHash)
+            .unwrap_or_else(|| BytesN::from_array(&env, &[0u8; 32]));
+
+        env.storage().instance().set(&DataKey::PreviousWasmHash, &prev_wasm);
+        env.storage().instance().set(&DataKey::ActiveWasmHash, &proposal.target_wasm_hash);
+        proposal.executed = true;
+        env.storage().instance().set(&DataKey::PendingUpgrade, &proposal);
+        env.storage().instance().extend_ttl(STORAGE_BUMP_THRESHOLD, STORAGE_BUMP_AMOUNT);
+
+        env.events().publish(
+            (symbol_short!("upg_exec"), proposal_id),
+            UpgradeExecutedEventV1 {
+                proposal_id,
+                target_wasm_hash: proposal.target_wasm_hash.clone(),
+                rollback_wasm_hash: prev_wasm,
+                executed_by: executor,
+                timestamp: env.ledger().timestamp(),
+            },
+        );
+
+        if apply_wasm {
+            env.deployer().update_current_contract_wasm(proposal.target_wasm_hash);
+        }
+    }
+
+    pub fn cancel_upgrade(env: Env, signer: Address, proposal_id: u64) {
+        let _cfg = Self::require_governance_signer(&env, &signer);
+        let mut proposal: UpgradeProposal = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingUpgrade)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::ProposalNotFound));
+
+        if proposal.id != proposal_id {
+            panic_with_error!(&env, ContractError::ProposalNotFound);
+        }
+        if proposal.executed || proposal.cancelled {
+            panic_with_error!(&env, ContractError::ProposalAlreadyFinalized);
+        }
+
+        proposal.cancelled = true;
+        env.storage().instance().set(&DataKey::PendingUpgrade, &proposal);
+        env.storage().instance().extend_ttl(STORAGE_BUMP_THRESHOLD, STORAGE_BUMP_AMOUNT);
+    }
+
+    pub fn propose_revert(env: Env, proposer: Address) -> u64 {
+        let previous_wasm: BytesN<32> = env
+            .storage()
+            .instance()
+            .get(&DataKey::PreviousWasmHash)
+            .unwrap_or_else(|| panic_with_error!(&env, ContractError::NoRollbackTarget));
+        if previous_wasm == BytesN::from_array(&env, &[0u8; 32]) {
+            panic_with_error!(&env, ContractError::NoRollbackTarget);
+        }
+
+        Self::propose_upgrade(
+            env,
+            proposer,
+            previous_wasm,
+            INTERFACE_VERSION,
+            CONTRACT_VERSION,
+            false,
+        )
+    }
+
+    pub fn get_pending_upgrade(env: Env) -> Option<UpgradeProposal> {
+        env.storage().instance().get(&DataKey::PendingUpgrade)
     }
 }
 
@@ -1346,5 +1750,141 @@ mod test {
         signers.push_back(key.clone());
         signers.push_back(key);
         client.set_oracle_signers(&signers, &2u32);
+    }
+
+    // ── Release Governance, Versioning, Migration & Rollback (#482) ──────────
+
+    #[test]
+    fn test_release_info_reports_interface_and_storage_versions() {
+        setup!(env, client, _contract_id, _pool_client, _token_addr, _token_admin_client);
+        assert_eq!(client.get_version(), CONTRACT_VERSION);
+        assert_eq!(client.get_interface_version(), INTERFACE_VERSION);
+        let info = client.get_release_info();
+        assert_eq!(info.interface_version, INTERFACE_VERSION);
+        assert_eq!(info.storage_version, CONTRACT_VERSION);
+        assert_eq!(info.min_supported_storage_version, MIN_SUPPORTED_STORAGE_VERSION);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #9)")]
+    fn test_unmigrated_v2_storage_blocks_unsafe_payment() {
+        setup!(env, client, contract_id, pool_client, token_addr, token_admin_client);
+        env.as_contract(&contract_id, || {
+            env.storage().instance().set(&DataKey::Version, &2_u32);
+        });
+        let f = fixture(
+            &env, &pool_client, &token_admin_client, &token_addr,
+            "trip-mig", "exp-mig", "tx-mig", 1_000_000, 11,
+        );
+        record(&client, &f, &attest(&env, &contract_id, &f, &oracle_signing_key()));
+    }
+
+    #[test]
+    fn test_migrate_upgrades_v2_storage_and_unblocks_payments() {
+        setup!(env, client, contract_id, pool_client, token_addr, token_admin_client);
+        env.as_contract(&contract_id, || {
+            env.storage().instance().set(&DataKey::Version, &2_u32);
+        });
+
+        client.migrate();
+        client.migrate(); // Idempotent
+        assert_eq!(client.get_version(), CONTRACT_VERSION);
+
+        let f = fixture(
+            &env, &pool_client, &token_admin_client, &token_addr,
+            "trip-mig-ok", "exp-mig-ok", "tx-mig-ok", 1_000_000, 12,
+        );
+        record(&client, &f, &attest(&env, &contract_id, &f, &oracle_signing_key()));
+        assert!(client.is_paid(&f.expense_id, &f.member));
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #25)")]
+    fn test_breaking_abi_upgrade_without_migration_flag_rejected() {
+        setup!(env, client, _contract_id, _pool_client, _token_addr, _token_admin_client);
+        let s1 = Address::generate(&env);
+        let s2 = Address::generate(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(s1.clone());
+        signers.push_back(s2);
+        let initial_wasm = BytesN::from_array(&env, &[1u8; 32]);
+        let next_wasm = BytesN::from_array(&env, &[2u8; 32]);
+        client.configure_release_governance(&signers, &2u32, &3600u64, &initial_wasm);
+
+        client.propose_upgrade(&s1, &next_wasm, &(INTERFACE_VERSION + 1), &CONTRACT_VERSION, &false);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #22)")]
+    fn test_upgrade_blocked_without_multisig_quorum() {
+        setup!(env, client, _contract_id, _pool_client, _token_addr, _token_admin_client);
+        let s1 = Address::generate(&env);
+        let s2 = Address::generate(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(s1.clone());
+        signers.push_back(s2);
+        let initial_wasm = BytesN::from_array(&env, &[1u8; 32]);
+        let next_wasm = BytesN::from_array(&env, &[2u8; 32]);
+        client.configure_release_governance(&signers, &2u32, &3600u64, &initial_wasm);
+
+        let pid = client.propose_upgrade(&s1, &next_wasm, &INTERFACE_VERSION, &CONTRACT_VERSION, &false);
+        env.ledger().with_mut(|l| l.timestamp += 3601);
+        client.execute_upgrade(&s1, &pid, &false);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #23)")]
+    fn test_upgrade_blocked_before_timelock_elapses() {
+        setup!(env, client, _contract_id, _pool_client, _token_addr, _token_admin_client);
+        let s1 = Address::generate(&env);
+        let s2 = Address::generate(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(s1.clone());
+        signers.push_back(s2.clone());
+        let initial_wasm = BytesN::from_array(&env, &[1u8; 32]);
+        let next_wasm = BytesN::from_array(&env, &[2u8; 32]);
+        client.configure_release_governance(&signers, &2u32, &3600u64, &initial_wasm);
+
+        let pid = client.propose_upgrade(&s1, &next_wasm, &INTERFACE_VERSION, &CONTRACT_VERSION, &false);
+        assert_eq!(client.approve_upgrade(&s2, &pid), 2);
+        // Timelock has NOT elapsed yet
+        client.execute_upgrade(&s1, &pid, &false);
+    }
+
+    #[test]
+    fn test_multisig_timelock_upgrade_and_revert_lifecycle() {
+        setup!(env, client, _contract_id, _pool_client, _token_addr, _token_admin_client);
+        let s1 = Address::generate(&env);
+        let s2 = Address::generate(&env);
+        let s3 = Address::generate(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(s1.clone());
+        signers.push_back(s2.clone());
+        signers.push_back(s3);
+        let initial_wasm = BytesN::from_array(&env, &[1u8; 32]);
+        let next_wasm = BytesN::from_array(&env, &[2u8; 32]);
+        client.configure_release_governance(&signers, &2u32, &3600u64, &initial_wasm);
+
+        // 1. Propose breaking upgrade with migration flag, approve by quorum, wait timelock, execute
+        let upg_id = client.propose_upgrade(
+            &s1,
+            &next_wasm,
+            &(INTERFACE_VERSION + 1),
+            &(CONTRACT_VERSION + 1),
+            &true,
+        );
+        assert_eq!(client.approve_upgrade(&s2, &upg_id), 2);
+        env.ledger().with_mut(|l| l.timestamp += 3600);
+        client.execute_upgrade(&s1, &upg_id, &false);
+
+        assert_eq!(client.get_release_info().active_wasm_hash, next_wasm);
+
+        // 2. Propose revert to previous WASM hash, approve by quorum, wait timelock, execute revert
+        let rev_id = client.propose_revert(&s2);
+        assert_eq!(client.approve_upgrade(&s1, &rev_id), 2);
+        env.ledger().with_mut(|l| l.timestamp += 3600);
+        client.execute_upgrade(&s2, &rev_id, &false);
+
+        assert_eq!(client.get_release_info().active_wasm_hash, initial_wasm);
     }
 }

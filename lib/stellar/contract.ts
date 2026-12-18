@@ -32,7 +32,8 @@ import type {
   IsPaidResult,
 } from "@/types/contract";
 import { ContractErrorCode, PoolErrorCode } from "@/types/contract";
-import { getCachedPoolContractId, invalidateContractMetadataCache } from "@/lib/stellar/cache";
+import { getCachedPoolContractId, getCachedContractMetadata, invalidateContractMetadataCache } from "@/lib/stellar/cache";
+import { checkContractReleaseConfig, type OnChainReleaseInfo } from "@/lib/stellar/releaseGuard";
 
 export { invalidateContractMetadataCache };
 
@@ -91,6 +92,26 @@ export function decodeContractError(raw: string): string {
         return "The contract's stored data is newer than this app understands. Update the app.";
       case ContractErrorCode.InvalidSignerSet:
         return "The attestation did not contain the configured number of distinct valid signers.";
+      case ContractErrorCode.GovernanceNotConfigured:
+        return "Contract release governance has not been configured.";
+      case ContractErrorCode.InvalidTimelock:
+        return "Governance timelock duration is below the minimum safe delay.";
+      case ContractErrorCode.ProposalNotFound:
+        return "Upgrade proposal was not found.";
+      case ContractErrorCode.ProposalAlreadyFinalized:
+        return "Upgrade proposal has already been executed or cancelled.";
+      case ContractErrorCode.DuplicateApproval:
+        return "Governance signer has already approved this upgrade proposal.";
+      case ContractErrorCode.InsufficientApprovals:
+        return "Upgrade proposal does not have enough multisig approvals.";
+      case ContractErrorCode.TimelockNotElapsed:
+        return "Upgrade timelock window has not elapsed yet.";
+      case ContractErrorCode.UnauthorizedGovernanceSigner:
+        return "Caller is not an authorized governance signer.";
+      case ContractErrorCode.MigrationRequired:
+        return "Breaking ABI or storage change requires an explicit migration flag.";
+      case ContractErrorCode.NoRollbackTarget:
+        return "No previous WASM hash is available for contract rollback.";
       default:
         return `Contract error #${code}.`;
     }
@@ -459,6 +480,53 @@ export interface PoolPrecheckResult {
   error?: string;
 }
 
+export async function verifyOnChainContractRelease(
+  callerPublicKey: string,
+): Promise<OnChainReleaseInfo> {
+  return getCachedContractMetadata<OnChainReleaseInfo>(CONTRACT_ID, "release_info", async () => {
+    const account = await accountForReadOnlySimulation(callerPublicKey);
+    const contract = new Contract(CONTRACT_ID);
+
+    const tx = new TransactionBuilder(account, {
+      fee: await getSuggestedBaseFee({ fallback: Number(SOROBAN_BASE_FEE) }),
+      networkPassphrase: NETWORK_PASSPHRASE,
+    })
+      .addOperation(contract.call("get_release_info"))
+      .setTimeout(30)
+      .build();
+
+    const simResult = await simulateTransactionResilient(tx);
+    if (rpc.Api.isSimulationError(simResult)) {
+      throw new Error(decodeContractError(simResult.error));
+    }
+    if (!rpc.Api.isSimulationSuccess(simResult) || !simResult.result?.retval) {
+      throw new Error("Unable to read on-chain contract release metadata.");
+    }
+
+    const raw = scValToNative(simResult.result.retval) as {
+      interface_version?: number | bigint;
+      storage_version?: number | bigint;
+      min_supported_storage_version?: number | bigint;
+      active_wasm_hash?: Uint8Array | Buffer | string;
+    };
+
+    const wasmBytes = raw?.active_wasm_hash;
+    const activeWasmHash =
+      typeof wasmBytes === "string"
+        ? wasmBytes
+        : wasmBytes
+          ? Buffer.from(wasmBytes).toString("hex")
+          : null;
+
+    return {
+      interfaceVersion: Number(raw?.interface_version ?? 0),
+      storageVersion: Number(raw?.storage_version ?? 0),
+      minSupportedStorageVersion: Number(raw?.min_supported_storage_version ?? 0),
+      activeWasmHash,
+    };
+  });
+}
+
 async function getPoolContractId(callerPublicKey: string): Promise<string> {
   return getCachedPoolContractId(CONTRACT_ID, async () => {
     const account = await loadAccount(callerPublicKey);
@@ -587,9 +655,18 @@ export async function depositPoolBalance(
     return { success: false, error: "Contract not configured." };
   }
 
+  const releaseCheck = checkContractReleaseConfig();
+  if (!releaseCheck.ok) {
+    return { success: false, error: releaseCheck.reason };
+  }
+
   try {
     const account = await loadAccount(memberPublicKey);
     const poolContractId = await getPoolContractId(memberPublicKey);
+    const poolMismatchCheck = checkContractReleaseConfig({ onChainPoolContractId: poolContractId });
+    if (!poolMismatchCheck.ok) {
+      throw new Error(poolMismatchCheck.reason);
+    }
     const poolContract = new Contract(poolContractId);
 
     const amountStroops = xlmToStroops(amountXlm);
@@ -648,6 +725,11 @@ export async function recordPaymentOnChain(
     return { success: false, error: "Contract not configured." };
   }
 
+  const releaseCheck = checkContractReleaseConfig();
+  if (!releaseCheck.ok) {
+    return { success: false, error: releaseCheck.reason };
+  }
+
   const {
     memberPublicKey,
     tripId,
@@ -661,6 +743,14 @@ export async function recordPaymentOnChain(
   } = params;
 
   try {
+    if (process.env.NEXT_PUBLIC_VERIFY_CONTRACT_RELEASE === "true") {
+      const onChainInfo = await verifyOnChainContractRelease(memberPublicKey);
+      const onChainCheck = checkContractReleaseConfig({ settlementReleaseInfo: onChainInfo });
+      if (!onChainCheck.ok) {
+        return { success: false, error: onChainCheck.reason };
+      }
+    }
+
     const account  = await loadAccount(memberPublicKey);
     const contract = new Contract(CONTRACT_ID);
 
@@ -744,6 +834,11 @@ export async function recordNetSettlementOnChain(
     return { success: false, error: "Contract not configured." };
   }
 
+  const releaseCheck = checkContractReleaseConfig();
+  if (!releaseCheck.ok) {
+    return { success: false, error: releaseCheck.reason };
+  }
+
   const {
     memberPublicKey,
     tripId,
@@ -755,6 +850,14 @@ export async function recordNetSettlementOnChain(
   } = params;
 
   try {
+    if (process.env.NEXT_PUBLIC_VERIFY_CONTRACT_RELEASE === "true") {
+      const onChainInfo = await verifyOnChainContractRelease(memberPublicKey);
+      const onChainCheck = checkContractReleaseConfig({ settlementReleaseInfo: onChainInfo });
+      if (!onChainCheck.ok) {
+        return { success: false, error: onChainCheck.reason };
+      }
+    }
+
     const account  = await loadAccount(memberPublicKey);
     const contract = new Contract(CONTRACT_ID);
 

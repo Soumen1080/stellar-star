@@ -49,7 +49,8 @@ Implementation: [`lib/release/scorecard.ts`](../lib/release/scorecard.ts) (pure 
 | DEP-04 | dependencies | Evidence `supply-chain-provenance`: SBOMs generated, locks enforced, and DSSE provenance verified, max age 1 day | No |
 | SLO-01 | slos | Evidence `slos`: window ≥ 28 days, availability ≥ 99.9 %, error budget ≥ 0 | Yes |
 | CON-01 | contracts | Deployed WASM SHA-256 recorded in the security audit report | No |
-| CON-02 | contracts | Evidence `contracts`: `cargo test` passed on the release commit, max age 1 day | No |
+| CON-02 | contracts | Evidence `contracts`: `cargo test --locked` passed on the release commit, max age 1 day | No |
+| CON-03 | contracts | Evidence `soroban-governance`: ABI/storage versions, multisig/timelock approvals, upgrade/revert simulation, and metadata match | No |
 | RB-01 | rollback | Runbook has a rollback section | No |
 | RB-02 | rollback | Forward-compatible database rollback procedure is documented | No |
 | RB-03 | rollback | Evidence `rollback-plan`: names the previous release commit and a verifier, rehearsed within 30 days | Yes |
@@ -75,8 +76,8 @@ it is missing, unparsable, mislabelled, dated in the future, or older than the r
 | Evidence | Produced by | Where |
 | :--- | :--- | :--- |
 | `security-build` | `npm run test:security-build` | CI (`p0-release-gate`) |
-| `secret-scan` | `npm run supply-chain:secrets -- --evidence-out …` | CI (`p0-release-gate`) |
 | `contracts` | `cargo test --locked` | CI (`contract-evidence`) |
+| `soroban-governance` | `node scripts/govern-soroban-release.mjs verify --evidence-out …` | CI (`contract-evidence`) |
 | `npm-audit` | `npm audit --omit=dev --json` | CI (`release-scorecard`) |
 | `supply-chain-provenance` | `npm run supply-chain:provenance -- --evidence-out …` | CI (`release-scorecard`) |
 | `restore-drill` | `node scripts/recovery-drill.mjs --evidence-out …` | CI (`release-scorecard`) |
