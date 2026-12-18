@@ -135,16 +135,16 @@ function isMissingRpc(error: { code?: string; message: string }): boolean {
 
 /** Maps a raise from verify_trip_invite onto the message the user should see. */
 function inviteErrorMessage(raw: string): string {
-  if (raw.includes("INVITE_REVOKED")) return "This invitation has been revoked.";
-  if (raw.includes("INVITE_EXPIRED")) return "This invitation has expired.";
+  if (raw.includes("INVITE_REVOKED")) return "INVITE_REVOKED: This invitation has been revoked.";
+  if (raw.includes("INVITE_EXPIRED")) return "INVITE_EXPIRED: This invitation has expired.";
   if (raw.includes("INVITE_EXHAUSTED")) {
-    return "This invitation has already reached its maximum uses.";
+    return "INVITE_EXHAUSTED: This invitation has already reached its maximum uses.";
   }
   if (raw.includes("TRIP_NOT_FOUND")) {
-    return "The trip associated with this invite no longer exists.";
+    return "TRIP_NOT_FOUND: The trip associated with this invite no longer exists.";
   }
-  if (raw.includes("INVITE_NOT_FOUND")) return "Invalid or unrecognized invitation link.";
-  return raw || "Invalid or unrecognized invitation link.";
+  if (raw.includes("INVITE_NOT_FOUND")) return "INVITE_NOT_FOUND: Invalid or unrecognized invitation link.";
+  return raw || "Failed to verify invitation.";
 }
 
 /**
@@ -211,7 +211,7 @@ export async function verifyTripInvite(
 
   // A raise inside the function is the normal way an invalid invite is reported.
   if (rpcError && !isMissingRpc(rpcError)) {
-    throw new Error(inviteErrorMessage(rpcError.message));
+    throw Object.assign(new Error(inviteErrorMessage(rpcError.message)), { code: rpcError.code });
   }
 
   // The RPC is absent (migration 0005 not yet applied). Fall back to reading the
@@ -225,8 +225,9 @@ export async function verifyTripInvite(
     .eq("token_hash", tokenHash)
     .maybeSingle();
 
-  if (inviteError || !inviteData) {
-    throw new Error("Invalid or unrecognized invitation link.");
+  if (inviteError) throw Object.assign(new Error(inviteError.message), { code: inviteError.code });
+  if (!inviteData) {
+    throw new Error("INVITE_NOT_FOUND: Invalid or unrecognized invitation link.");
   }
 
   const isRevoked = Boolean(inviteData.revoked);
@@ -234,13 +235,13 @@ export async function verifyTripInvite(
   const isExhausted = inviteData.uses >= inviteData.max_uses;
 
   if (isRevoked) {
-    throw new Error("This invitation has been revoked.");
+    throw new Error("INVITE_REVOKED: This invitation has been revoked.");
   }
   if (isExpired) {
-    throw new Error("This invitation has expired.");
+    throw new Error("INVITE_EXPIRED: This invitation has expired.");
   }
   if (isExhausted) {
-    throw new Error("This invitation has already reached its maximum uses.");
+    throw new Error("INVITE_EXHAUSTED: This invitation has already reached its maximum uses.");
   }
 
   if (expectedTripId && inviteData.trip_id !== expectedTripId.trim()) {
@@ -254,8 +255,11 @@ export async function verifyTripInvite(
     .eq("id", inviteData.trip_id)
     .single();
 
-  if (tripError || !tripData) {
-    throw new Error("The trip associated with this invite no longer exists.");
+  if (tripError && tripError.code !== "PGRST116") {
+    throw Object.assign(new Error(tripError.message), { code: tripError.code });
+  }
+  if (!tripData) {
+    throw new Error("TRIP_NOT_FOUND: The trip associated with this invite no longer exists.");
   }
 
   const members = (Array.isArray(tripData.members) ? tripData.members : []) as unknown as Member[];
@@ -298,7 +302,7 @@ export async function claimTripInvite(
 ): Promise<ClaimInviteResult> {
   const cleanWallet = normalizeWalletAddress(claimingWallet ?? "");
   if (!cleanWallet || !isValidStellarAddress(cleanWallet)) {
-    throw new Error("Invalid Stellar wallet address provided for claim.");
+    throw new Error("INVALID_CLAIM_WALLET: Invalid Stellar wallet address provided for claim.");
   }
 
   const cleanToken = (token ?? "").trim();
@@ -335,149 +339,11 @@ export async function claimTripInvite(
     };
   }
 
-  if (error && !isMissingRpc(error)) {
-    const msg = error.message || "Failed to claim invitation.";
-    if (msg.includes("TRIP_MISMATCH")) {
-      throw new Error("TRIP_MISMATCH: Invitation token does not belong to the specified trip.");
-    }
-    if (msg.includes("INVITE_MEMBER_MISMATCH")) {
-      throw new Error("INVITE_MEMBER_MISMATCH: Invitation token is dedicated to a different member slot.");
-    }
-    if (msg.includes("WALLET_ALREADY_MEMBER")) {
-      throw new Error("WALLET_ALREADY_MEMBER: This wallet is already a member of this trip.");
-    }
-    if (msg.includes("SLOT_ALREADY_CLAIMED")) {
-      throw new Error("SLOT_ALREADY_CLAIMED: This member slot has already been claimed by another wallet.");
-    }
-    if (msg.includes("MEMBER_NOT_FOUND")) {
-      throw new Error("MEMBER_NOT_FOUND: The selected member slot was not found in this trip.");
-    }
-    if (msg.includes("INVITE_REVOKED")) {
-      throw new Error("INVITE_REVOKED: This invitation has been revoked.");
-    }
-    if (msg.includes("INVITE_EXPIRED")) {
-      throw new Error("INVITE_EXPIRED: This invitation has expired.");
-    }
-    if (msg.includes("INVITE_EXHAUSTED")) {
-      throw new Error("INVITE_EXHAUSTED: This invitation has already reached its maximum uses.");
-    }
-    if (msg.includes("TRIP_NOT_FOUND")) {
-      throw new Error("TRIP_NOT_FOUND: Associated trip no longer exists.");
-    }
-    if (msg.includes("INVITE_NOT_FOUND")) {
-      throw new Error("INVITE_NOT_FOUND: Invalid or unrecognized invitation token.");
-    }
-    throw new Error(msg);
-  }
-
-  // Fallback: If RPC is missing, execute claim via direct queries/mutations
-  const { data: inviteData, error: inviteErr } = await db
-    .from("trip_invites")
-    .select("*")
-    .eq("token_hash", tokenHash)
-    .maybeSingle();
-
-  if (inviteErr || !inviteData) {
-    throw new Error("INVITE_NOT_FOUND: Invalid or unrecognized invitation token.");
-  }
-  if (inviteData.revoked) {
-    throw new Error("INVITE_REVOKED: This invitation has been revoked.");
-  }
-  if (new Date(inviteData.expires_at).getTime() <= Date.now()) {
-    throw new Error("INVITE_EXPIRED: This invitation has expired.");
-  }
-  if (inviteData.uses >= inviteData.max_uses) {
-    throw new Error("INVITE_EXHAUSTED: This invitation has already reached its maximum uses.");
-  }
-
-  if (expectedTripId && inviteData.trip_id !== expectedTripId.trim()) {
-    throw new Error("TRIP_MISMATCH: Invitation token does not belong to the specified trip.");
-  }
-
-  const { data: tripData, error: tripErr } = await db
-    .from("trips")
-    .select("*")
-    .eq("id", inviteData.trip_id)
-    .single();
-
-  if (tripErr || !tripData) {
-    throw new Error("TRIP_NOT_FOUND: Associated trip no longer exists.");
-  }
-
-  const members: Member[] = Array.isArray(tripData.members) ? tripData.members as unknown as Member[] : [];
-  const targetMemberId = inviteData.member_id || selectedMemberId;
-
-  // Single-membership check: ensure claiming wallet does not already hold another member slot in this trip
-  for (const m of members) {
-    const existingWallet = normalizeWalletAddress(m.walletAddress ?? "");
-    if (existingWallet && existingWallet === cleanWallet) {
-      if (targetMemberId && m.id === targetMemberId) {
-        // Idempotent retry on the same slot
-        return {
-          success: true,
-          tripId: tripData.id,
-          tripName: tripData.name,
-          memberId: m.id,
-          memberName: m.name,
-        };
-      }
-      throw new Error("WALLET_ALREADY_MEMBER: This wallet is already a member of this trip.");
-    }
-  }
-
-  let targetMember: Member | undefined;
-  if (targetMemberId) {
-    targetMember = members.find((m) => m.id === targetMemberId);
-    if (!targetMember) {
-      throw new Error(`MEMBER_NOT_FOUND: Member slot ${targetMemberId} not found in trip.`);
-    }
-    if (targetMember.walletAddress && targetMember.walletAddress.trim() !== "") {
-      const existingWallet = normalizeWalletAddress(targetMember.walletAddress);
-      if (existingWallet === cleanWallet) {
-        return {
-          success: true,
-          tripId: tripData.id,
-          tripName: tripData.name,
-          memberId: targetMember.id,
-          memberName: targetMember.name,
-        };
-      }
-      throw new Error("SLOT_ALREADY_CLAIMED: This member slot has already been claimed by another wallet.");
-    }
-    targetMember.walletAddress = cleanWallet;
-  } else {
-    targetMember = members.find((m) => !m.walletAddress || m.walletAddress.trim() === "");
-    if (targetMember) {
-      targetMember.walletAddress = cleanWallet;
-    } else {
-      targetMember = {
-        id: `m-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`,
-        name: `Member ${members.length + 1}`,
-        walletAddress: cleanWallet,
-      };
-      members.push(targetMember);
-    }
-  }
-
-  // Update trip members
-  await db
-    .from("trips")
-    .update({ members: members as unknown as import("@/types/supabase").Json })
-    .eq("id", tripData.id);
-
-  // Increment invite uses
-  await db
-    .from("trip_invites")
-    .update({ uses: (inviteData.uses ?? 0) + 1 })
-    .eq("id", inviteData.id);
-
-  return {
-    success: true,
-    tripId: tripData.id,
-    tripName: tripData.name,
-    memberId: targetMember.id,
-    memberName: targetMember.name,
-  };
+  // Membership, expense assignments and the invite use must commit together.
+  // A missing RPC is an installation failure, so let the caller retry after recovery.
+  throw Object.assign(new Error(error?.message || "Claim RPC returned no result."), {
+    code: error?.code,
+  });
 }
 
 /**

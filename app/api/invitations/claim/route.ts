@@ -4,7 +4,7 @@ import { requireIdempotencyKey, runIdempotentMutation } from "@/lib/idempotency/
 import { enforceAbuseProtection, enforceIdempotencyKeyLimit } from "@/lib/security/abuseProtection";
 import { authenticateWalletRequest } from "@/lib/api/routeGuard";
 import { parseJsonBody } from "@/lib/api/bodyLimits";
-import { toPublicErrorResponse, classifyApiError } from "@/lib/api/errors";
+import { invitationErrorResponse } from "@/lib/invitations/publicErrors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,23 +16,27 @@ export async function POST(request: NextRequest) {
   const abuse = await enforceAbuseProtection(request, "invitation.claim", session.wallet_address);
   if (!abuse.ok) return abuse.response;
 
-  let body: {
+  type ClaimBody = {
     token?: string;
     selectedMemberId?: string;
     tripId?: string;
     idempotencyKey?: string;
   };
 
-  const parsedBody = await parseJsonBody(request, { route: "/api/invitations/claim" });
+  const parsedBody = await parseJsonBody<ClaimBody>(request, { route: "/api/invitations/claim" });
   if (!parsedBody.ok) return parsedBody.response;
-  body = (parsedBody.value) as typeof body;
+  const body = parsedBody.value;
 
   // Issue #412: a valid key is required before any work.
   const idempotency = requireIdempotencyKey(request, { body });
   if (!idempotency.ok) return idempotency.response;
 
-  if (!body.token || typeof body.token !== "string") {
-    return NextResponse.json({ error: "Invitation token is required." }, { status: 400 });
+  const token = body?.token;
+  if (typeof token !== "string" || !token.trim()) {
+    return NextResponse.json({ code: "INVITE_TOKEN_REQUIRED", error: "Invitation token is required." }, { status: 400 });
+  }
+  if ([body.tripId, body.selectedMemberId].some((value) => value !== undefined && typeof value !== "string")) {
+    return NextResponse.json({ code: "INVALID_INVITE_CLAIM", error: "Trip and member identifiers must be strings." }, { status: 400 });
   }
 
   try {
@@ -51,35 +55,16 @@ export async function POST(request: NextRequest) {
       payload: body,
       execute: async () => {
         const claimed = await claimTripInvite(
-          body.token!,
+          token,
           session.wallet_address,
           body.selectedMemberId,
           serverClient,
+          body.tripId,
         );
         return NextResponse.json(claimed, { headers: { "Cache-Control": "no-store" } });
       },
     });
   } catch (err) {
-    const classified = classifyApiError(err);
-    if (classified.isInternal && classified.code !== "INTERNAL_ERROR") {
-      return toPublicErrorResponse(err, {
-        requestId: request.headers.get("x-request-id"),
-        fallbackMessage: "Failed to claim invitation.",
-        route: "/api/invitations/claim",
-        method: "POST",
-      });
-    }
-    const message = err instanceof Error ? err.message : "Failed to claim invitation.";
-    let status = 400;
-    if (message.includes("SLOT_ALREADY_CLAIMED") || message.includes("WALLET_ALREADY_MEMBER")) {
-      status = 409;
-    } else if (message.includes("TRIP_MISMATCH") || message.includes("INVITE_MEMBER_MISMATCH")) {
-      status = 403;
-    } else if (/revoked|expired|maximum uses/i.test(message)) {
-      status = 410;
-    } else if (/not found/i.test(message)) {
-      status = 404;
-    }
-    return NextResponse.json({ error: message }, { status });
+    return invitationErrorResponse(err, request);
   }
 }

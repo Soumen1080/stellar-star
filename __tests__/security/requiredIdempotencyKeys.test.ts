@@ -530,7 +530,7 @@ describe("POST /api/invitations/claim enforces the key", () => {
     const key = crypto.randomUUID();
 
     const failed = await claimInviteRoute(claimRequest(key));
-    expect(failed.status).toBe(400);
+    expect(failed.status).toBe(500);
     const retried = await claimInviteRoute(claimRequest(key));
     expect(retried.status).toBe(200);
     expect(retried.headers.get("Idempotent-Replayed")).toBeNull();
