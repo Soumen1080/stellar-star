@@ -51,21 +51,24 @@ export async function DELETE(
           );
         }
 
-        return NextResponse.json({ success: true, message: "Webhook successfully deleted." });
-      },
-    });
+        recordAuditLog({
+          timestamp: new Date().toISOString(),
+          tokenId: tokenPayload.tokenId,
+          walletAddress: tokenPayload.walletAddress,
+          method: "DELETE",
+          path: `/api/v1/webhooks/${id}`,
+          statusCode: 200,
+          latencyMs: Date.now() - startTime,
+          ip,
+          userAgent,
+          idempotencyKey,
+        });
 
-    recordAuditLog({
-      timestamp: new Date().toISOString(),
-      tokenId: tokenPayload.tokenId,
-      walletAddress: tokenPayload.walletAddress,
-      method: "DELETE",
-      path: `/api/v1/webhooks/${id}`,
-      statusCode: response.status,
-      latencyMs: Date.now() - startTime,
-      ip,
-      userAgent,
-      idempotencyKey,
+        return NextResponse.json(
+          { success: true, message: "Webhook successfully deleted." },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      },
     });
 
     return response;

@@ -70,7 +70,22 @@ export async function processWebhookOutbox(limit = 10): Promise<number> {
 
 export async function listDurableWebhookDeliveries(walletAddress: string, limit = 50) {
   const client = createServiceRoleClient();
-  if (!client) throw new Error("Webhook diagnostics require SUPABASE_SERVICE_ROLE_KEY.");
+  if (!client) {
+    if (canUseTestWebhookFallback()) {
+      return getDeliveryLogsForWallet(walletAddress, limit).map((log) => ({
+        id: log.id,
+        webhookId: log.webhookId,
+        event: log.event,
+        status: log.success ? "delivered" : "failed",
+        attempt: log.attempt,
+        statusCode: log.statusCode,
+        error: log.error,
+        timestamp: log.timestamp,
+        deliveredAt: log.success ? log.timestamp : null,
+      }));
+    }
+    throw new Error("Webhook diagnostics require SUPABASE_SERVICE_ROLE_KEY.");
+  }
   const { data, error } = await (client as any).from("webhook_outbox")
     .select("id,endpoint_id,event,status,attempts,status_code,last_error,created_at,delivered_at,webhook_endpoints!inner(wallet_address)")
     .eq("webhook_endpoints.wallet_address", walletAddress.trim().toUpperCase())
@@ -92,22 +107,70 @@ const deliveryLogs: WebhookDeliveryLog[] =
   globalThis.stellarStarDeliveryLogs ?? [];
 globalThis.stellarStarDeliveryLogs = deliveryLogs;
 
+export class WebhookNotFoundError extends Error {
+  readonly status = 404;
+  readonly code = "NOT_FOUND";
+  constructor(message = "Webhook endpoint not found or not owned by caller.") {
+    super(message);
+    this.name = "WebhookNotFoundError";
+  }
+}
+
+export class WebhookValidationError extends Error {
+  readonly status = 400;
+  readonly code = "INVALID_INPUT";
+  constructor(message: string) {
+    super(message);
+    this.name = "WebhookValidationError";
+  }
+}
+
+function canUseTestWebhookFallback(): boolean {
+  return process.env.NODE_ENV === "test";
+}
+
+function redactWebhookSecret(text: string, secret?: string | null): string {
+  let sanitized = text.replace(/whsec_[A-Za-z0-9]+/g, "[REDACTED_SECRET]");
+  if (secret && secret.length > 0) {
+    sanitized = sanitized.split(secret).join("[REDACTED_SECRET]");
+  }
+  return sanitized;
+}
+
 export function generateWebhookSecret(): string {
   return `${WEBHOOK_SECRET_PREFIX}${crypto.randomBytes(24).toString("hex")}`;
 }
 
 export async function createDurableWebhookEndpoint(input: { walletAddress: string; url: string; events: WebhookEventName[]; description?: string }) {
-  if (!isValidWebhookUrl(input.url) || !isPublicWebhookHost(input.url)) throw new Error("Invalid webhook URL. Must use a public HTTPS host.");
-  if (!input.events?.length || input.events.length > 8) throw new Error("Webhook must subscribe to 1-8 events.");
-  if (input.url.length > 2048 || (input.description?.length ?? 0) > 256) throw new Error("Webhook URL or description exceeds its size limit.");
+  if (!isValidWebhookUrl(input.url) || !isPublicWebhookHost(input.url)) {
+    throw new WebhookValidationError("Invalid webhook URL. Must use a public HTTPS host.");
+  }
+  if (!input.events?.length || input.events.length > 8) {
+    throw new WebhookValidationError("Webhook must subscribe to 1-8 events.");
+  }
+  if (input.url.length > 2048 || (input.description?.length ?? 0) > 256) {
+    throw new WebhookValidationError("Webhook URL or description exceeds its size limit.");
+  }
+  const allowed = new Set(["trip.created", "trip.updated", "expense.created", "expense.updated", "settlement.started", "settlement.completed", "settlement.failed", "ping"]);
+  if (input.events.some((event) => !allowed.has(event))) {
+    throw new WebhookValidationError("Webhook contains an unsupported event.");
+  }
+
   const client = createServiceRoleClient();
-  if (!client) throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
+  if (!client) {
+    if (canUseTestWebhookFallback()) {
+      const existing = listWebhooksForWallet(input.walletAddress);
+      if (existing.length >= 20) {
+        throw new WebhookValidationError("A wallet may register at most 20 webhook endpoints.");
+      }
+      return registerWebhookEndpoint(input);
+    }
+    throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
+  }
   const db = client as any;
   const { count, error: countError } = await db.from("webhook_endpoints").select("id", { count: "exact", head: true }).eq("wallet_address", input.walletAddress.trim().toUpperCase());
   if (countError) throw new Error("Unable to validate webhook endpoint limit.");
-  if ((count ?? 0) >= 20) throw new Error("A wallet may register at most 20 webhook endpoints.");
-  const allowed = new Set(["trip.created", "trip.updated", "expense.created", "expense.updated", "settlement.started", "settlement.completed", "settlement.failed", "ping"]);
-  if (input.events.some((event) => !allowed.has(event))) throw new Error("Webhook contains an unsupported event.");
+  if ((count ?? 0) >= 20) throw new WebhookValidationError("A wallet may register at most 20 webhook endpoints.");
   const secret = generateWebhookSecret();
   const { data, error } = await db.from("webhook_endpoints").insert({ wallet_address: input.walletAddress.trim().toUpperCase(), url: input.url.trim(), events: input.events, description: input.description?.trim() || null, secret }).select("id,wallet_address,url,events,description,active,created_at").single();
   if (error || !data) throw new Error("Unable to create webhook endpoint.");
@@ -129,27 +192,195 @@ function isPublicWebhookHost(rawUrl: string): boolean {
 
 export async function listDurableWebhookEndpoints(walletAddress: string) {
   const client = createServiceRoleClient();
-  if (!client) throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
+  if (!client) {
+    if (canUseTestWebhookFallback()) {
+      return listWebhooksForWallet(walletAddress).map((ep) => ({
+        id: ep.id,
+        walletAddress: ep.walletAddress,
+        url: ep.url,
+        events: ep.events,
+        description: ep.description,
+        active: ep.active,
+        createdAt: ep.createdAt,
+      }));
+    }
+    throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
+  }
   const { data, error } = await (client as any).from("webhook_endpoints").select("id,wallet_address,url,events,description,active,created_at").eq("wallet_address", walletAddress.trim().toUpperCase()).order("created_at", { ascending: false });
   if (error) throw new Error("Unable to list webhook endpoints.");
   return (data ?? []).map((row: any) => ({ id: row.id, walletAddress: row.wallet_address, url: row.url, events: row.events, description: row.description ?? undefined, active: row.active, createdAt: row.created_at }));
 }
 
-export async function enqueueDurableWebhookPing(webhookId: string, walletAddress: string) {
+export interface DurableWebhookPingResult {
+  id: string;
+  webhookId: string;
+  event: "ping";
+  status: "delivered" | "failed";
+  success: boolean;
+  outcome: "delivered" | "receiver_error" | "receiver_unreachable";
+  retryable: boolean;
+  statusCode: number | null;
+  attempt: number;
+  latencyMs: number;
+  error: string | null;
+  message: string;
+  timestamp: string;
+}
+
+export async function enqueueDurableWebhookPing(webhookId: string, walletAddress: string): Promise<DurableWebhookPingResult> {
+  const normalizedWallet = walletAddress.trim().toUpperCase();
   const client = createServiceRoleClient();
-  if (!client) throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
-  const { data, error } = await (client as any).from("webhook_endpoints").select("id").eq("id", webhookId).eq("wallet_address", walletAddress.trim().toUpperCase()).eq("active", true).maybeSingle();
-  if (error || !data) throw new Error("Webhook endpoint not found or unauthorized.");
+
+  let targetUrl: string;
+  let targetSecret: string;
+
+  if (!client) {
+    if (!canUseTestWebhookFallback()) {
+      throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
+    }
+    const ep = webhookEndpoints.get(webhookId);
+    if (!ep || ep.walletAddress !== normalizedWallet || !ep.active) {
+      throw new WebhookNotFoundError();
+    }
+    targetUrl = ep.url;
+    targetSecret = ep.secret;
+  } else {
+    const { data, error } = await (client as any)
+      .from("webhook_endpoints")
+      .select("id,url,secret,active")
+      .eq("id", webhookId)
+      .eq("wallet_address", normalizedWallet)
+      .eq("active", true)
+      .maybeSingle();
+    if (error || !data) {
+      throw new WebhookNotFoundError();
+    }
+    targetUrl = data.url;
+    targetSecret = data.secret;
+  }
+
   const id = crypto.randomUUID();
-  const payload = { id, event: "ping", timestamp: new Date().toISOString(), data: { message: "Test webhook delivery from StellarStar Developer Platform", webhookId } };
-  const { error: enqueueError } = await (client as any).from("webhook_outbox").insert({ id, endpoint_id: webhookId, event: "ping", payload });
-  if (enqueueError) throw new Error("Unable to enqueue webhook test delivery.");
-  return { id, webhookId, event: "ping", status: "pending", attempt: 0, timestamp: new Date().toISOString() };
+  const timestamp = new Date().toISOString();
+  const payload = {
+    id,
+    event: "ping" as const,
+    timestamp,
+    data: {
+      message: "Test webhook delivery from StellarStar Developer Platform",
+      webhookId,
+      synthetic: true,
+    },
+  };
+  const payloadString = JSON.stringify(payload);
+  const signature = signWebhookPayload(payloadString, targetSecret);
+  const startTime = Date.now();
+
+  let statusCode: number | null = null;
+  let success = false;
+  let outcome: "delivered" | "receiver_error" | "receiver_unreachable" = "delivered";
+  let retryable = false;
+  let errorMsg: string | null = null;
+
+  try {
+    const response = await fetch(targetUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Stellar-Signature": signature,
+        "Stellar-Event": "ping",
+        "Stellar-Delivery": id,
+        "User-Agent": "StellarStar-Webhooks/1.0",
+      },
+      body: payloadString,
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+    });
+
+    statusCode = response.status;
+    if (response.ok) {
+      success = true;
+      outcome = "delivered";
+      retryable = false;
+      errorMsg = null;
+    } else {
+      success = false;
+      outcome = "receiver_error";
+      retryable = response.status >= 500 || response.status === 429 || response.status === 408;
+      errorMsg = `Destination returned HTTP ${statusCode}. Webhook registration remains active for retry.`;
+    }
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : "Network error";
+    success = false;
+    outcome = "receiver_unreachable";
+    retryable = true;
+    errorMsg = `Destination unreachable (${redactWebhookSecret(rawMsg, targetSecret)}). Webhook registration remains active for retry.`;
+  }
+
+  const latencyMs = Date.now() - startTime;
+  const status = success ? "delivered" : "failed";
+  const message = success
+    ? `Test webhook delivered successfully (HTTP ${statusCode}).`
+    : errorMsg!;
+
+  if (client) {
+    await (client as any)
+      .from("webhook_outbox")
+      .insert({
+        id,
+        endpoint_id: webhookId,
+        event: "ping",
+        payload,
+        status: success ? "delivered" : "pending",
+        attempts: 1,
+        status_code: statusCode,
+        last_error: errorMsg,
+        delivered_at: success ? new Date().toISOString() : null,
+      })
+      .catch(() => {});
+  } else {
+    deliveryLogs.unshift({
+      id,
+      webhookId,
+      event: "ping",
+      payload,
+      statusCode,
+      attempt: 1,
+      latencyMs,
+      success,
+      error: errorMsg,
+      timestamp,
+      signature,
+    });
+    if (deliveryLogs.length > MAX_DELIVERY_LOGS) {
+      deliveryLogs.pop();
+    }
+  }
+
+  return {
+    id,
+    webhookId,
+    event: "ping",
+    status,
+    success,
+    outcome,
+    retryable,
+    statusCode,
+    attempt: 1,
+    latencyMs,
+    error: errorMsg,
+    message,
+    timestamp,
+  };
 }
 
 export async function deleteDurableWebhookEndpoint(id: string, walletAddress: string) {
   const client = createServiceRoleClient();
-  if (!client) throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
+  if (!client) {
+    if (canUseTestWebhookFallback()) {
+      return deleteWebhookEndpoint(id, walletAddress);
+    }
+    throw new Error("Webhook management requires SUPABASE_SERVICE_ROLE_KEY.");
+  }
   const { data, error } = await (client as any).from("webhook_endpoints").delete().eq("id", id).eq("wallet_address", walletAddress.trim().toUpperCase()).select("id").maybeSingle();
   if (error) throw new Error("Unable to delete webhook endpoint.");
   return Boolean(data);
