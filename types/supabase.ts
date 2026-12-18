@@ -391,6 +391,137 @@ export type DeletedAccountRow = {
   reason: string;
 };
 
+export type AccountDeletionEvidenceRow = {
+  id: string;
+  request_id: string;
+  step: string;
+  outcome: string;
+  counts: Json;
+  created_at: string;
+};
+
+export type AccountDeletionRequestsRow = {
+  id: string;
+  wallet_address: string;
+  state: string;
+  current_step: string | null;
+  completed_steps: string[];
+  requested_at: string;
+  updated_at: string;
+  completed_at: string | null;
+};
+
+export type AccountLegalHoldsRow = {
+  wallet_address: string;
+  hold_reference: string;
+  created_at: string;
+  released_at: string | null;
+};
+
+export type AuditIntegrityAnchorsRow = {
+  id: string;
+  start_sequence_id: number;
+  end_sequence_id: number;
+  entries_count: number;
+  merkle_root: string;
+  anchor_hash: string;
+  anchored_by: string;
+  metadata: Json;
+  created_at: string;
+};
+
+export type FinancialTransitionEventsRow = {
+  id: number;
+  expense_id: string;
+  actor_wallet: string | null;
+  transition: string;
+  reason: string;
+  before_state: Json;
+  after_state: Json;
+  created_at: string;
+};
+
+export type PrivilegedAuditLogRow = {
+  sequence_id: number;
+  id: string;
+  actor_wallet: string;
+  actor_role: string;
+  action: string;
+  decision: string;
+  target_type: string;
+  target_id: string;
+  request_id: string | null;
+  causation_id: string | null;
+  ip_address: string | null;
+  metadata: Json;
+  prev_entry_hash: string;
+  entry_hash: string;
+  created_at: string;
+};
+
+export type SettlementIntentEventsRow = {
+  id: number;
+  intent_id: string;
+  actor_wallet: string | null;
+  from_status: string | null;
+  to_status: string;
+  tx_hash: string | null;
+  created_at: string;
+};
+
+export type TenantQuotaLimitsRow = {
+  wallet_address: string;
+  objects_limit: number;
+  bytes_limit: number;
+  jobs_per_minute: number;
+  events_per_minute: number;
+  requests_per_minute: number;
+  updated_at: string;
+};
+
+export type TenantQuotaObjectsRow = {
+  resource_id: string;
+  wallet_address: string;
+  byte_count: number;
+  created_at: string;
+};
+
+export type TenantQuotaUsageRow = {
+  wallet_address: string;
+  metric: string;
+  window_start: number;
+  used: number;
+};
+
+export type WebhookEndpointsRow = {
+  id: string;
+  wallet_address: string;
+  url: string;
+  secret: string;
+  events: string[];
+  description: string | null;
+  active: boolean;
+  consecutive_failures: number;
+  disabled_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WebhookOutboxRow = {
+  id: string;
+  endpoint_id: string;
+  event: string;
+  payload: Json;
+  status: string;
+  attempts: number;
+  next_attempt_at: string;
+  locked_until: string | null;
+  status_code: number | null;
+  last_error: string | null;
+  created_at: string;
+  delivered_at: string | null;
+};
+
 export type DatabaseQueryTraceRow = {
   id: string;
   route: string;
@@ -406,6 +537,7 @@ export type DatabaseQueryTraceRow = {
 };
 
 export type SponsoredAccountRow = {
+  operation_id?: string | null;
   account: string;
   /** `numeric(30)` — carried as a string so large values keep full precision. */
   locked_stroops: string;
@@ -1351,6 +1483,90 @@ export type Database = {
           updated_at?: string;
         };
         Update: Partial<AuthRateLimitRow>;
+        Relationships: [];
+      };
+      account_deletion_evidence: {
+        Row: AccountDeletionEvidenceRow;
+        Insert: Omit<AccountDeletionEvidenceRow, "id" | "counts" | "created_at"> &
+          Partial<Pick<AccountDeletionEvidenceRow, "id" | "counts" | "created_at">>;
+        Update: Partial<AccountDeletionEvidenceRow>;
+        Relationships: [];
+      };
+      account_deletion_requests: {
+        Row: AccountDeletionRequestsRow;
+        Insert: Omit<AccountDeletionRequestsRow, "id" | "state" | "current_step" | "completed_steps" | "requested_at" | "updated_at" | "completed_at"> &
+          Partial<Pick<AccountDeletionRequestsRow, "id" | "state" | "current_step" | "completed_steps" | "requested_at" | "updated_at" | "completed_at">>;
+        Update: Partial<AccountDeletionRequestsRow>;
+        Relationships: [];
+      };
+      account_legal_holds: {
+        Row: AccountLegalHoldsRow;
+        Insert: Omit<AccountLegalHoldsRow, "created_at" | "released_at"> &
+          Partial<Pick<AccountLegalHoldsRow, "created_at" | "released_at">>;
+        Update: Partial<AccountLegalHoldsRow>;
+        Relationships: [];
+      };
+      audit_integrity_anchors: {
+        Row: AuditIntegrityAnchorsRow;
+        Insert: Omit<AuditIntegrityAnchorsRow, "id" | "anchored_by" | "metadata" | "created_at"> &
+          Partial<Pick<AuditIntegrityAnchorsRow, "id" | "anchored_by" | "metadata" | "created_at">>;
+        Update: Partial<AuditIntegrityAnchorsRow>;
+        Relationships: [];
+      };
+      financial_transition_events: {
+        Row: FinancialTransitionEventsRow;
+        Insert: Omit<FinancialTransitionEventsRow, "actor_wallet" | "created_at"> &
+          Partial<Pick<FinancialTransitionEventsRow, "actor_wallet" | "created_at">>;
+        Update: Partial<FinancialTransitionEventsRow>;
+        Relationships: [];
+      };
+      privileged_audit_log: {
+        Row: PrivilegedAuditLogRow;
+        Insert: Omit<PrivilegedAuditLogRow, "sequence_id" | "id" | "actor_role" | "request_id" | "causation_id" | "ip_address" | "metadata" | "created_at"> &
+          Partial<Pick<PrivilegedAuditLogRow, "sequence_id" | "id" | "actor_role" | "request_id" | "causation_id" | "ip_address" | "metadata" | "created_at">>;
+        Update: Partial<PrivilegedAuditLogRow>;
+        Relationships: [];
+      };
+      settlement_intent_events: {
+        Row: SettlementIntentEventsRow;
+        Insert: Omit<SettlementIntentEventsRow, "actor_wallet" | "from_status" | "tx_hash" | "created_at"> &
+          Partial<Pick<SettlementIntentEventsRow, "actor_wallet" | "from_status" | "tx_hash" | "created_at">>;
+        Update: Partial<SettlementIntentEventsRow>;
+        Relationships: [];
+      };
+      tenant_quota_limits: {
+        Row: TenantQuotaLimitsRow;
+        Insert: Omit<TenantQuotaLimitsRow, "objects_limit" | "bytes_limit" | "jobs_per_minute" | "events_per_minute" | "requests_per_minute" | "updated_at"> &
+          Partial<Pick<TenantQuotaLimitsRow, "objects_limit" | "bytes_limit" | "jobs_per_minute" | "events_per_minute" | "requests_per_minute" | "updated_at">>;
+        Update: Partial<TenantQuotaLimitsRow>;
+        Relationships: [];
+      };
+      tenant_quota_objects: {
+        Row: TenantQuotaObjectsRow;
+        Insert: Omit<TenantQuotaObjectsRow, "created_at"> &
+          Partial<Pick<TenantQuotaObjectsRow, "created_at">>;
+        Update: Partial<TenantQuotaObjectsRow>;
+        Relationships: [];
+      };
+      tenant_quota_usage: {
+        Row: TenantQuotaUsageRow;
+        Insert: Omit<TenantQuotaUsageRow, > &
+          Partial<Pick<TenantQuotaUsageRow, >>;
+        Update: Partial<TenantQuotaUsageRow>;
+        Relationships: [];
+      };
+      webhook_endpoints: {
+        Row: WebhookEndpointsRow;
+        Insert: Omit<WebhookEndpointsRow, "id" | "description" | "active" | "consecutive_failures" | "disabled_at" | "created_at" | "updated_at"> &
+          Partial<Pick<WebhookEndpointsRow, "id" | "description" | "active" | "consecutive_failures" | "disabled_at" | "created_at" | "updated_at">>;
+        Update: Partial<WebhookEndpointsRow>;
+        Relationships: [];
+      };
+      webhook_outbox: {
+        Row: WebhookOutboxRow;
+        Insert: Omit<WebhookOutboxRow, "status" | "attempts" | "next_attempt_at" | "locked_until" | "status_code" | "last_error" | "created_at" | "delivered_at"> &
+          Partial<Pick<WebhookOutboxRow, "status" | "attempts" | "next_attempt_at" | "locked_until" | "status_code" | "last_error" | "created_at" | "delivered_at">>;
+        Update: Partial<WebhookOutboxRow>;
         Relationships: [];
       };
     };

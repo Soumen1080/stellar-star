@@ -502,6 +502,7 @@
       "name": "0031_private_object_encryption_and_rotation",
       "checksum": "0c86bbc672c09d68",
       "sha256": "0c86bbc672c09d6819fe754518f13acc1ed757a45e3c03283db95dfd16239682",
+      "executionPatch": "private-object-receipt-permission",
       "description": "Private object managed encryption, access logging, key rotation, and crypto-erasure (#453)"
     },
     {

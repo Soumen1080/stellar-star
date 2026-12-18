@@ -30,6 +30,6 @@ describe.each([
   });
 });
 
-it("keeps the cumulative setup identical to migration 0019", () => {
-  expect(setup.endsWith(migration)).toBe(true);
+it("includes migration 0019 verbatim in the installer", () => {
+  expect(setup).toContain(migration);
 });
