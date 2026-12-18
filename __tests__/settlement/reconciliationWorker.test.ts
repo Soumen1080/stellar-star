@@ -1,7 +1,10 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import {
   calculateBackoffMs,
   verifyPaymentStrict,
   processReconciliationJob,
+  runReconciliationWorker,
   evaluateAlertThresholds,
   rowToReconciliationJob,
   WorkerRateLimiter,
@@ -10,6 +13,9 @@ import {
 import { markSharePaidRow } from "@/lib/supabase/queries";
 import { markIntentRecorded, markIntentFailed } from "@/lib/settlement/intent";
 import type { ReconciliationJob, ReconciliationSummary } from "@/types/reconciliation";
+
+import { executeReconciliationRun } from "@/lib/settlement/reconciliationRun";
+import { FakeReconciliationQueue } from "./fakeReconciliationQueue";
 
 jest.mock("@/lib/utils/constants", () => {
   const actual = jest.requireActual("@/lib/utils/constants");
@@ -478,4 +484,97 @@ describe("Automated On-Chain Reconciliation Worker (#313)", () => {
       expect(escAlert?.level).toBe("critical");
     });
   });
+});
+
+
+describe("reconciliation deadline and lease ownership", () => {
+  const noLimit = new WorkerRateLimiter(0);
+
+  it("stops accepting jobs inside the finish reserve and releases unstarted claims without a retry", async () => {
+    const db = new FakeReconciliationQueue();
+    const wallet = "MEMBER";
+    const [first, second, third] = db.seed(3, { member_wallet: wallet });
+    const [outside] = db.seed(1, { member_wallet: "OUTSIDER", expense_id: "other-expense" });
+    const client = db.client();
+    let now = 0;
+    const rpc = client.rpc;
+    client.rpc = async (name: string, args: Record<string, unknown>) => {
+      const result = await rpc(name, args);
+      if (name === "finish_reconciliation_job" && result.data === true) now = 40_001;
+      if (name === "release_reconciliation_job") now += 250;
+      return result;
+    };
+
+    const { record } = await executeReconciliationRun({
+      client,
+      actor: { kind: "staff", id: "test-operator" },
+      requestId: "deadline-test",
+      trigger: "manual",
+      walletAddress: wallet,
+      batchSize: 3,
+      clock: () => now,
+    });
+
+    expect(record).toMatchObject({ batches: 1, processed: 1, recorded: 1, durationMs: 40_501 });
+    expect(db.runInserts).toHaveLength(1);
+    expect(db.claims.map(claim => claim.jobId)).toEqual([first.id, second.id, third.id]);
+    expect(db.payments).toEqual([{ expenseId: first.expense_id, txHash: first.tx_hash }]);
+    expect(db.rows.get(first.id)).toMatchObject({ status: "recorded", attempts: 0, lease_token: null });
+    for (const job of [second, third, outside]) {
+      expect(db.rows.get(job.id)).toMatchObject({ status: "confirmed_not_recorded", attempts: 0, lease_token: null });
+    }
+    expect(db.rows.get(outside.id)?.claim_count).toBe(0);
+  });
+
+  it("rejects the original worker's late settlement after the replacement commits", async () => {
+    const db = new FakeReconciliationQueue();
+    const [job] = db.seed(1, { attempts: 2 });
+    const client = db.client();
+    let atCommit!: () => void;
+    let resumeCommit!: () => void;
+    const stalled = new Promise<void>(resolve => { atCommit = resolve; });
+    const resume = new Promise<void>(resolve => { resumeCommit = resolve; });
+    const rpc = client.rpc;
+    const staleClient = {
+      ...client,
+      async rpc(name: string, args: Record<string, unknown>) {
+        if (name === "finish_reconciliation_job") {
+          atCommit();
+          await resume;
+        }
+        return rpc(name, args);
+      },
+    };
+    const original = runReconciliationWorker(
+      { workerId: "original", batchSize: 1, syncIntents: false, leaseSeconds: 15, heartbeatMs: 60_000 },
+      staleClient, noLimit,
+    );
+    try {
+      await stalled;
+      db.offsetMs = 15_001;
+      const replacement = await runReconciliationWorker(
+        { workerId: "replacement", batchSize: 1, syncIntents: false }, client, noLimit,
+      );
+      expect(replacement).toMatchObject({ recorded: 1, leaseLost: 0 });
+    } finally {
+      resumeCommit();
+    }
+
+    expect(await original).toMatchObject({ recorded: 0, leaseLost: 1, failed: 0 });
+    expect(db.claims).toMatchObject([
+      { workerId: "original", jobId: job.id, recovery: false },
+      { workerId: "replacement", jobId: job.id, recovery: true },
+    ]);
+    expect(db.rows.get(job.id)).toMatchObject({
+      status: "recorded", attempts: 2, lease_token: null, lease_owner: null, lease_recoveries: 1,
+    });
+    expect(db.payments).toEqual([{ expenseId: job.expense_id, txHash: job.tx_hash }]);
+  });
+
+  it("enforces wallet scope and settlement fencing in PostgreSQL", () => {
+    execFileSync(process.execPath, ["__tests__/settlement/reconciliationOwnershipDb.mjs"], {
+      cwd: path.resolve(__dirname, "../.."),
+      timeout: 20_000,
+    });
+  }, 25_000);
 });

@@ -38,6 +38,7 @@ import { requeueReconciliationJob } from "@/lib/settlement/reconciliationQueue";
 import { syncPendingIntentsToQueue } from "@/lib/settlement/reconciliationWorker";
 import { createServerClientForToken, createServiceRoleClient } from "@/lib/supabase/server";
 import { getOrCreateRequestId, REQUEST_ID_HEADER } from "@/lib/observability/requestId";
+import { isValidStellarAddress } from "@/lib/split/calculator";
 import type { ReconciliationJobStatus } from "@/types/reconciliation";
 import { parseJsonBody, limitedJson, responseLimitFor } from "@/lib/api/bodyLimits";
 
@@ -128,13 +129,21 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const walletAddress = typeof body.walletAddress === "string" ? body.walletAddress.trim().toUpperCase() : null;
+  if (action !== "requeue" && body.walletAddress != null &&
+      (walletAddress === null || (walletAddress && !isValidStellarAddress(walletAddress)))) {
+    return respond(
+      { ok: false, error: "walletAddress must be a Stellar account address.", code: "RECONCILIATION_WALLET_INVALID", requestId },
+      { status: 400, headers: responseHeaders(requestId) },
+    );
+  }
+
   const client = createServiceRoleClient();
   if (!client) return serviceUnavailable(requestId);
-  const walletAddress = typeof body.walletAddress === "string" ? body.walletAddress : null;
 
   if (action === "enqueue") {
     try {
-      const enqueued = await syncPendingIntentsToQueue(walletAddress?.trim() || undefined, client);
+      const enqueued = await syncPendingIntentsToQueue(walletAddress || undefined, client);
       console.info(
         `[reconciliation:enqueue] ${JSON.stringify({ requestId, actor: auth.actor.id, enqueued })}`,
       );

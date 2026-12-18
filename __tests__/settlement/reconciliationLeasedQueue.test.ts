@@ -31,7 +31,6 @@ import {
   reconciliationFailureCode,
   requeueReconciliationJob,
 } from "@/lib/settlement/reconciliationQueue";
-import { markSharePaidRow } from "@/lib/supabase/queries";
 import { checkIsPaid } from "@/lib/stellar/contract";
 import { FakeReconciliationQueue } from "./fakeReconciliationQueue";
 
@@ -39,11 +38,6 @@ jest.mock("@/lib/utils/constants", () => ({
   ...jest.requireActual("@/lib/utils/constants"),
   HORIZON_URL: "https://horizon-testnet.stellar.org",
   CONTRACT_ID: "contract-test-id",
-}));
-
-jest.mock("@/lib/supabase/queries", () => ({
-  ...jest.requireActual("@/lib/supabase/queries"),
-  markSharePaidRow: jest.fn(),
 }));
 
 jest.mock("@/lib/settlement/intent", () => ({
@@ -62,12 +56,8 @@ jest.mock("@/lib/settlement/settleOnChain", () => ({
 
 jest.mock("@/lib/observability/reportError", () => ({ reportError: jest.fn() }));
 
-const markShare = jest.mocked(markSharePaidRow);
 const isPaid = jest.mocked(checkIsPaid);
 const noLimit = new WorkerRateLimiter(0);
-
-/** Side effects per job: the thing that must happen exactly once. */
-let sideEffects: Map<string, number>;
 
 function tick(ms = 0) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -75,13 +65,6 @@ function tick(ms = 0) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  sideEffects = new Map();
-  markShare.mockImplementation(async (expenseId: string) => {
-    // Yield so concurrent workers interleave around the side effect.
-    await tick();
-    sideEffects.set(expenseId, (sideEffects.get(expenseId) ?? 0) + 1);
-    return {} as never;
-  });
   isPaid.mockResolvedValue({ paid: true } as never);
   global.fetch = jest.fn(() => {
     throw new Error("No Horizon call is expected in these tests");
@@ -129,7 +112,7 @@ describe("concurrent workers", () => {
     expect([...owners.values()].every((set) => set.size === 1)).toBe(true);
     // Every job recorded, every side effect exactly once.
     expect([...db.rows.values()].every((row) => row.status === "recorded" && row.lease_token === null)).toBe(true);
-    for (const job of jobs) expect(sideEffects.get(job.expense_id)).toBe(1);
+    for (const job of jobs) expect(db.payments.filter(payment => payment.expenseId === job.expense_id)).toHaveLength(1);
   });
 
   it("a second claim while the first lease is live gets nothing", async () => {
@@ -172,7 +155,7 @@ describe("lease recovery", () => {
     expect(staleLease.lost).toBe(true);
     expect(db.rows.get(job.id)?.status).toBe("recorded");
     await expect(staleLease.assertHeld()).rejects.toBeInstanceOf(ReconciliationLeaseLostError);
-    expect(sideEffects.get(job.expense_id)).toBe(1);
+    expect(db.payments.filter(payment => payment.expenseId === job.expense_id)).toHaveLength(1);
   });
 
   it("counts a job taken over mid-processing as leaseLost and lets the new owner's write stand", async () => {
@@ -205,7 +188,7 @@ describe("lease recovery", () => {
     expect(db.rows.get(job.id)?.status).toBe("recorded");
     expect(db.rows.get(job.id)?.lease_owner).toBeNull();
     // A re-checked its lease before the share write and stopped.
-    expect(sideEffects.get(job.expense_id)).toBe(1);
+    expect(db.payments.filter(payment => payment.expenseId === job.expense_id)).toHaveLength(1);
   });
 });
 
@@ -240,7 +223,7 @@ describe("heartbeats", () => {
     release();
     expect((await runA).recorded).toBe(1);
     expect(db.claims.filter((c) => c.jobId === job.id)).toHaveLength(1);
-    expect(sideEffects.get(job.expense_id)).toBe(1);
+    expect(db.payments.filter(payment => payment.expenseId === job.expense_id)).toHaveLength(1);
   });
 });
 
@@ -308,7 +291,7 @@ describe("retry backoff and dead-letter handling", () => {
 // ─── 5. Deadlines ─────────────────────────────────────────────────────────────
 
 describe("run deadlines", () => {
-  it("hands back claims it will not start, without consuming an attempt", async () => {
+  it("does not claim work if the deadline has already passed", async () => {
     const db = new FakeReconciliationQueue();
     db.seed(5);
     const client = db.client();
@@ -317,7 +300,7 @@ describe("run deadlines", () => {
       client,
       noLimit,
     );
-    expect(result).toEqual(expect.objectContaining({ claimed: 5, processed: 0, released: 5 }));
+    expect(result).toEqual(expect.objectContaining({ claimed: 0, processed: 0, released: 0 }));
     expect([...db.rows.values()].every((row) => row.lease_token === null && row.attempts === 0)).toBe(true);
     // Immediately claimable by the next run.
     expect((await claimReconciliationJobs(client, { workerId: "next", batchSize: 10 })).length).toBe(5);
@@ -344,7 +327,7 @@ describe("backlog load test", () => {
     expect(perWorker.filter((w) => w.claimed > 0).length).toBeGreaterThanOrEqual(2);
     expect(new Set(db.claims.map((c) => c.jobId)).size).toBe(1000);
     expect(db.claims).toHaveLength(1000);
-    for (const job of jobs) expect(sideEffects.get(job.expense_id)).toBe(1);
+    for (const job of jobs) expect(db.payments.filter(payment => payment.expenseId === job.expense_id)).toHaveLength(1);
 
     const throughput = Math.round((1000 / Math.max(elapsedMs, 1)) * 1000);
     console.info(`[reconciliation load test] 1000 jobs, 4 workers, ${elapsedMs} ms, ~${throughput} jobs/s`);

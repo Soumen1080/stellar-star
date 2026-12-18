@@ -83,18 +83,41 @@ export function reconciliationDedupeKey(params: {
 /** Claims up to `batchSize` due jobs for `workerId` (FOR UPDATE SKIP LOCKED). */
 export async function claimReconciliationJobs(
   client: StellarStarClient,
-  options: { workerId: string; batchSize: number; leaseSeconds?: number },
+  options: { workerId: string; batchSize: number; leaseSeconds?: number; walletAddress?: string },
 ): Promise<ClaimedReconciliationRow[]> {
+  const wallet = options.walletAddress?.trim().toUpperCase();
   const { data, error } = await client.rpc("claim_reconciliation_jobs", {
     p_worker_id: options.workerId,
     p_batch_size: options.batchSize,
     p_lease_seconds: options.leaseSeconds ?? RECONCILIATION_LEASE_SECONDS,
+    ...(wallet ? { p_wallet_address: wallet } : {}),
   });
   if (error) throw rpcError(error, "claim reconciliation jobs");
   const rows = (Array.isArray(data) ? data : []) as ReconciliationJobRow[];
   return rows
     .filter((row) => typeof row.lease_token === "string" && row.lease_token.length > 0)
     .map((row) => ({ row, leaseToken: row.lease_token as string }));
+}
+
+/** Commits the payment, intent and queue row together while the token is live. */
+export async function finishReconciliationJob(
+  client: StellarStarClient,
+  lease: ReconciliationLease,
+  ledger: number | null,
+  onChain: boolean,
+): Promise<void> {
+  const { data, error } = await client.rpc("finish_reconciliation_job", {
+    p_id: lease.jobId,
+    p_lease_token: lease.token,
+    p_ledger: ledger,
+    p_on_chain: onChain,
+  });
+  if (error) throw rpcError(error, "finish reconciliation job");
+  if (data !== true) {
+    lease.markLost();
+    throw new ReconciliationLeaseLostError(lease.jobId);
+  }
+  lease.markReleased();
 }
 
 /** Extends the lease. False means another worker now owns the job, or it finished. */

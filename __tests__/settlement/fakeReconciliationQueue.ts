@@ -35,6 +35,7 @@ export class FakeReconciliationQueue {
   readonly rows = new Map<string, Row>();
   /** Every lease ever granted, in order. */
   readonly claims: ClaimRecord[] = [];
+  readonly payments: { expenseId: string; txHash: string | null }[] = [];
   /** Database clock offset; advance it to make leases expire. */
   offsetMs = 0;
   /** Job ids whose next fenced update fails with a database error. */
@@ -101,7 +102,7 @@ export class FakeReconciliationQueue {
   }
 
   private leaseExpired(row: Row): boolean {
-    return row.lease_token !== null && Date.parse(row.lease_expires_at as string) < this.now();
+    return row.lease_token !== null && Date.parse(row.lease_expires_at as string) <= this.now();
   }
 
   private clearLease(row: Row): void {
@@ -112,13 +113,14 @@ export class FakeReconciliationQueue {
 
   // ── RPCs (mirror migrations/0026_reconciliation_leased_queue.sql) ─────────
 
-  private claim(workerId: string, batchSize: number, leaseSeconds: number): Row[] {
+  private claim(workerId: string, batchSize: number, leaseSeconds: number, wallet?: string): Row[] {
     const batch = Math.min(Math.max(batchSize || 15, 1), 50);
     const lease = Math.min(Math.max(leaseSeconds || 90, 15), 900);
     const now = this.now();
+    const belongsToWallet = (row: Row) => !wallet || row.member_wallet === wallet || row.payer_wallet === wallet;
 
     for (const row of this.rows.values()) {
-      if (ACTIVE.has(row.status) && this.leaseExpired(row) && row.lease_recoveries >= row.max_lease_recoveries) {
+      if (belongsToWallet(row) && ACTIVE.has(row.status) && this.leaseExpired(row) && row.lease_recoveries >= row.max_lease_recoveries) {
         row.dead_lettered_from = row.status;
         row.status = "dead_letter";
         row.dead_lettered_at = this.iso(now);
@@ -130,7 +132,7 @@ export class FakeReconciliationQueue {
     const claimable = [...this.rows.values()]
       .filter(
         (row) =>
-          ACTIVE.has(row.status) &&
+          belongsToWallet(row) && ACTIVE.has(row.status) &&
           Date.parse(row.next_attempt_at) <= now &&
           (row.lease_token === null || this.leaseExpired(row)),
       )
@@ -157,7 +159,7 @@ export class FakeReconciliationQueue {
 
   private heartbeat(id: string, token: string, leaseSeconds: number): boolean {
     const row = this.rows.get(id);
-    if (!row || row.lease_token !== token || !ACTIVE.has(row.status)) return false;
+    if (!row || row.lease_token !== token || this.leaseExpired(row) || !ACTIVE.has(row.status)) return false;
     const lease = Math.min(Math.max(leaseSeconds || 90, 15), 900);
     row.lease_expires_at = this.iso(this.now() + lease * 1000);
     row.heartbeat_at = this.iso(this.now());
@@ -166,7 +168,7 @@ export class FakeReconciliationQueue {
 
   private fail(id: string, token: string, code: string, backoffMs: number): string {
     const row = this.rows.get(id);
-    if (!row || row.lease_token !== token) return "lease_lost";
+    if (!row || row.lease_token !== token || this.leaseExpired(row)) return "lease_lost";
     const cleanCode = (code || "RECONCILIATION_JOB_FAILED").replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 120);
     const exhausted = row.attempts + 1 >= row.max_attempts;
     row.attempts += 1;
@@ -181,6 +183,22 @@ export class FakeReconciliationQueue {
     row.next_attempt_at = this.iso(this.now() + Math.min(Math.max(backoffMs, 0), 3_600_000));
     this.clearLease(row);
     return exhausted ? "dead_letter" : "retry";
+  }
+
+  private finish(id: string, token: string, ledger: number | null) {
+    const row = this.rows.get(id);
+    if (!row || row.lease_token !== token || this.leaseExpired(row) || row.status !== "confirmed_not_recorded") {
+      return { data: false, error: null };
+    }
+    if (this.failUpdatesFor.has(id)) {
+      return { data: null, error: { message: "simulated write failure", code: "57014" } };
+    }
+    this.payments.push({ expenseId: row.expense_id, txHash: row.tx_hash });
+    row.status = "recorded";
+    row.ledger = ledger;
+    row.recorded_at = this.iso(this.now());
+    this.clearLease(row);
+    return { data: true, error: null };
   }
 
   private release(id: string, token: string): boolean {
@@ -214,7 +232,9 @@ export class FakeReconciliationQueue {
         await new Promise((resolve) => setImmediate(resolve));
         switch (name) {
           case "claim_reconciliation_jobs":
-            return { data: db.claim(args.p_worker_id, args.p_batch_size, args.p_lease_seconds), error: null };
+            return { data: db.claim(args.p_worker_id, args.p_batch_size, args.p_lease_seconds, args.p_wallet_address), error: null };
+          case "finish_reconciliation_job":
+            return db.finish(args.p_id, args.p_lease_token, args.p_ledger);
           case "heartbeat_reconciliation_job":
             return { data: db.heartbeat(args.p_id, args.p_lease_token, args.p_lease_seconds), error: null };
           case "fail_reconciliation_job":

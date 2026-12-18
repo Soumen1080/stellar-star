@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 53,
+  "totalMigrations": 54,
   "migrations": [
     {
       "sequence": 1,
@@ -534,6 +534,16 @@
       "checksum": "1233b082d91b8ba6",
       "sha256": "1233b082d91b8ba6930848b3fd2bd0cade467b863e0aa327b61c637950b8ddff",
       "description": "Immutable financial transitions, balance checks, and transition log (#479)"
+    },
+    {
+      "sequence": 54,
+      "id": "0033_reconciliation_claim_ownership",
+      "version": "0033",
+      "filename": "0033_reconciliation_claim_ownership.sql",
+      "name": "0033_reconciliation_claim_ownership",
+      "checksum": "0e73fef944a72e6a",
+      "sha256": "0e73fef944a72e6a9d559d56f983e4b1cf2d8b8c8d5fad9b41f3f7a856119612",
+      "description": "Wallet-scoped reconciliation claims and atomic settlement completion under a live lease"
     }
   ]
 }
