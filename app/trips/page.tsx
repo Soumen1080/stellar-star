@@ -113,6 +113,7 @@ export default function TripsPage() {
   };
 
   const handleCreate = async (data: TripFormData) => {
+    const normalizedCreator = publicKey?.trim().toUpperCase() || undefined;
     const trip: Trip = {
       id: crypto.randomUUID(),
       name: data.name,
@@ -121,9 +122,10 @@ export default function TripsPage() {
       expenseIds: [],
       createdAt: new Date().toISOString(),
       settled: false,
+      ...(normalizedCreator ? { createdByWallet: normalizedCreator } : {}),
       startsOn: data.startsOn || undefined,
       endsOn: data.endsOn || undefined,
-      recurringRules: data.recurringRules,
+      recurringRules: data.recurringRules ?? [],
       permissions: data.permissions,
     };
     setCreating(true);
@@ -153,8 +155,8 @@ export default function TripsPage() {
         name: data.name,
         description: data.description || undefined,
         members: data.members,
-        startsOn: data.startsOn || undefined,
-        endsOn: data.endsOn || undefined,
+        startsOn: data.startsOn,
+        endsOn: data.endsOn,
         recurringRules: data.recurringRules,
         permissions: data.permissions,
       });
@@ -290,14 +292,16 @@ export default function TripsPage() {
         description="Group expenses and settle up as a team."
         size="lg"
       >
-        <TripForm
-          currentUserPublicKey={publicKey}
-          currentUserName={user?.displayName}
-          contacts={contacts}
-          submitting={creating}
-          onSubmit={handleCreate}
-          onCancel={() => setShowForm(false)}
-        />
+        {showForm && (
+          <TripForm
+            currentUserPublicKey={publicKey}
+            currentUserName={user?.displayName}
+            contacts={contacts}
+            submitting={creating}
+            onSubmit={handleCreate}
+            onCancel={() => setShowForm(false)}
+          />
+        )}
       </Modal>
 
       {/* Edit Trip modal */}
