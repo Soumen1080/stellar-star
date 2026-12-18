@@ -78,10 +78,14 @@ async function inspectDisposableSchema() {
 
       // Query tables
       const tablesRes = await db.query(`
-        SELECT table_name
-        FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-        ORDER BY table_name;
+        SELECT c.relname AS table_name
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+          -- Legacy storage retained by the partition migration. The application
+          -- uses the partitioned parent tables listed in its Database type.
+          AND c.relname NOT IN ('support_audit_logs_pre_partition', 'export_audit_events_pre_partition',
+                                'reminder_events_pre_partition', 'reconciliation_queue_pre_partition')
+        ORDER BY c.relname;
       `);
 
       // Query columns

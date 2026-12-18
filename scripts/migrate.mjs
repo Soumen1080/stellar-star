@@ -144,6 +144,22 @@ export function validateMigrationManifest() {
   return { valid: errors.length === 0, errors, manifest };
 }
 
+export function migrationSql(entry, sql) {
+  if (!entry.executionPatch) return sql;
+
+  // The archived 0031 policy targets a schema that never shipped in this
+  // manifest. Use the permission check shared with the receipt read policy.
+  const brokenPolicy = /expense_id IS NOT NULL AND EXISTS \(\n        SELECT 1 FROM public\.expenses e\n        WHERE e\.id = expense_id[\s\S]*?\n      \)/g;
+  if (entry.id !== "0031_private_object_encryption_and_rotation" ||
+      entry.executionPatch !== "private-object-receipt-permission" ||
+      [...sql.matchAll(brokenPolicy)].length !== 1) {
+    throw new Error(`Unknown or inapplicable execution patch for ${entry.filename}`);
+  }
+
+  return sql.replace(brokenPolicy,
+    "expense_id IS NOT NULL AND public.expense_has_permission(expense_id, 'receipts.manage')");
+}
+
 // ─── Local Migrations Discovery (Manifest-Powered) ────────────────────────────
 
 export function getLocalMigrations() {
