@@ -110,9 +110,26 @@
       }
     },
     {
+      "id": "SEC-03",
+      "domain": "security",
+      "title": "Secret scan finds zero exposed credentials or signing keys",
+      "owner": "@security-lead",
+      "blocking": true,
+      "overridable": false,
+      "check": {
+        "type": "evidence",
+        "name": "secret-scan",
+        "maxAgeDays": 1,
+        "assertions": [
+          { "path": "data.passed", "op": "==", "value": true },
+          { "path": "data.criticalCount", "op": "==", "value": 0 }
+        ]
+      }
+    },
+    {
       "id": "BAK-01",
       "domain": "backups",
-      "title": "Recovery drill restores sampled data within the RTO and rejects tampered archives",
+      "title": "Recovery drill verifies encryption, PITR DB, object inventory, and outbox recovery within RPO/RTO and reconciles trips, receipts, audits, and jobs",
       "owner": "@sre-lead",
       "blocking": true,
       "overridable": true,
@@ -122,7 +139,16 @@
         "maxAgeDays": 7,
         "assertions": [
           { "path": "data.passed", "op": "==", "value": true },
+          { "path": "data.encryptedVerified", "op": "==", "value": true },
           { "path": "data.tamperDetected", "op": "==", "value": true },
+          { "path": "data.pitrRestored", "op": "==", "value": true },
+          { "path": "data.objectInventoryRestored", "op": "==", "value": true },
+          { "path": "data.outboxRecovered", "op": "==", "value": true },
+          { "path": "data.reconciled.trips", "op": "==", "value": true },
+          { "path": "data.reconciled.receipts", "op": "==", "value": true },
+          { "path": "data.reconciled.audits", "op": "==", "value": true },
+          { "path": "data.reconciled.jobs", "op": "==", "value": true },
+          { "path": "data.rpoMs", "op": "<=", "value": 300000 },
           { "path": "data.rtoMs", "op": "<=", "value": 1800000 }
         ]
       }
@@ -167,6 +193,39 @@
         "assertions": [
           { "path": "data.metadata.vulnerabilities.critical", "op": "==", "value": 0 },
           { "path": "data.metadata.vulnerabilities.high", "op": "==", "value": 0 }
+        ]
+      }
+    },
+    {
+      "id": "DEP-03",
+      "domain": "dependencies",
+      "title": "Cargo lockfile pins every Soroban contract crate with SHA-256 checksums",
+      "owner": "@security-lead",
+      "blocking": true,
+      "overridable": false,
+      "check": {
+        "type": "file-contains",
+        "file": "contract/Cargo.lock",
+        "patterns": ["version = [34]", "name = \"soroban-sdk\"", "checksum = \"[0-9a-f]{64}\""]
+      }
+    },
+    {
+      "id": "DEP-04",
+      "domain": "dependencies",
+      "title": "Supply-chain SBOM, lock enforcement, and signed SLSA provenance verified",
+      "owner": "@release-mgmt",
+      "blocking": true,
+      "overridable": false,
+      "check": {
+        "type": "evidence",
+        "name": "supply-chain-provenance",
+        "maxAgeDays": 1,
+        "assertions": [
+          { "path": "data.passed", "op": "==", "value": true },
+          { "path": "data.sbomGenerated", "op": "==", "value": true },
+          { "path": "data.provenanceSigned", "op": "==", "value": true },
+          { "path": "data.signatureVerified", "op": "==", "value": true },
+          { "path": "data.locksEnforced", "op": "==", "value": true }
         ]
       }
     },

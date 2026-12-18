@@ -88,8 +88,7 @@ can be mutated by a non-owner, a member could add a confederate address. This is
 - A compromised dep can no longer flip the E2E seam (the path is gone from
   production — that was the realistic way a dep could impersonate identity).
 - **Residual / accepted:** a compromised dep still has T1's capabilities.
-  Mitigations are process-level: pinned lockfile, `npm ci` in CI, minimal
-  dependency surface, and (TRACKED) Subresource Integrity / CSP. The accepted
+  Mitigations are process-level: pinned npm and Cargo lockfiles enforced by `npm ci`, `cargo test --locked`, and `npm run supply-chain:locks`; automated CycloneDX/SPDX SBOM generation and signed SLSA v1.0 provenance (`docs/SUPPLY_CHAIN_PROVENANCE.md`); secret and dependency vulnerability release gates (`SEC-03`, `DEP-02`, `DEP-04`); weekly reviewed Dependabot updates with compatibility CI; and (TRACKED) Subresource Integrity / CSP. The accepted
   risk line sits at: *we defend the key and the signature, we do not attempt to
   guarantee the entire client bundle is uncompromised; that is the user's
   browser/extension environment.*

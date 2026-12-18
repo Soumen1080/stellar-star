@@ -107,7 +107,7 @@ function runSmokeTests() {
   console.log('[SmokeCheck] Starting error monitoring & alerting validation...');
 
   const dummySecret = 'SB654321EXAMPLESECRETKEYABCDEFGHIJKLMNOPQRSTUVWXYZ123456';
-  const dummyJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz1234567890';
+  const dummyJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz1234567890'; // secret-scan: allow
   const dummyXdr = 'AAAAAgAAAABo1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ=';
 
   // Test 1: Secret redaction in context

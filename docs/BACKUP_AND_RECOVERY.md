@@ -52,14 +52,18 @@ Stellar-star provides automated scripts for creating and verifying encrypted bac
 npm run db:backup
 ```
 
-The script exports and encrypts the following core tables:
+The script exports and encrypts the following core tables and storage object inventory:
 - `schema_migrations` (applied migrations & checksums)
 - `users` (profiles & wallet associations)
 - `trips` (groups, memberships, and wallet access arrays)
 - `expenses` (expense history, split modes, shares, and versions)
 - `trip_invites` (hashed tokens, roles, and expiration dates)
 - `settlement_intents` (correlation IDs, status, txHash, and ledger proofs)
+- `expense_receipts`, `object_encryption_keys`, `private_object_metadata`, & `object_access_logs` (receipt metadata, AAD keys, and storage audit trail)
+- `privileged_audit_log` & `audit_integrity_anchors` (hash-chained audit ledger and Merkle anchors)
+- `transactional_outbox`, `webhook_outbox`, `reconciliation_queue`, & `reconciliation_worker_runs` (outbox events and leased reconciliation jobs)
 - `auth_challenges` & `auth_rate_limits` (session state)
+- `storageInventory` (`expense-receipts` private bucket object catalog + manifest SHA-256 checksums)
 
 ### 3.2 Verifying an Encrypted Backup
 
@@ -113,21 +117,22 @@ npm run db:staging:rebuild
 
 ## 5. Recovery Rehearsal Drill
 
-A recovery rehearsal drill proves that a sampled dataset containing trips, expense history, invitations, and settlement intents recovers with 100% fidelity.
+A recovery rehearsal drill proves that an isolated end-to-end recovery restores encrypted database state, point-in-time WAL history, storage object inventory, outbox events, and reconciliation jobs with 100% fidelity (Issues #308, #480).
 
 ### Running the Drill:
 
 ```bash
 npm run db:drill
+# Or emit release-readiness evidence (consumed by BAK-01):
+node scripts/recovery-drill.mjs --evidence-out release/evidence/restore-drill.json
 ```
 
-### Drill Verification Steps:
-1. **Sampled Trip**: Proves that trip metadata, member arrays, and wallet permissions recover identically.
-2. **Expense History**: Proves that multi-share expenses, custom/equal splits, version numbers, and settlement flags recover identically.
-3. **Trip Invitation**: Proves that token hashes, member roles, and expiration timestamps recover identically.
-4. **Settlement Intent**: Proves that correlation IDs (`request_id`), Stellar transaction hashes (`tx_hash`), ledger sequence numbers, and on-chain verification flags recover identically.
-5. **Cross-Referential Integrity**: Asserts foreign key consistency between intents, expenses, invites, and trips.
-6. **Tamper Detection**: Deliberately mutates encrypted ciphertext and confirms that AES-256-GCM authentication tag validation halts restore immediately.
+### Drill Verification Steps (Executed in Isolation):
+1. **Automated Encrypted Verification**: Verifies AES-256-GCM authentication tags, per-table & storage inventory SHA-256 manifest checksums, wrong-key rejection, and ciphertext/manifest tamper detection.
+2. **Point-in-Time DB Restore**: Restores a base encrypted snapshot and replays encrypted WAL segments strictly up to the target recovery timestamp, excluding post-cutoff mutations and measuring PITR RPO ($\le 5\text{ minutes}$).
+3. **Object Inventory Restore**: Rebuilds encrypted receipt objects in an isolated bucket directory, verifies ciphertext/plaintext SHA-256 digests and AAD-bound AES-256-GCM decryption, and enforces crypto-erased tombstones.
+4. **Outbox Recovery**: Reclaims expired worker leases, retries due failed events, preserves dead-letter records, and enforces deduplication (zero duplicate dispatches on already-delivered events).
+5. **Reconciliation of Sampled Entities**: Reconciles sampled **trips** (with expenses, invites, and intents), **receipts** (DB rows, encryption metadata, access logs, and disk blobs), **audits** (hash-chain continuity from genesis and Merkle integrity anchors), and **jobs** (leased queue fencing, Horizon proof settlement, and worker runs), while measuring end-to-end RTO ($\le 30\text{ minutes}$).
 
 ---
 
