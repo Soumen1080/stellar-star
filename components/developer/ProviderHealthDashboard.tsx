@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Server,
   Activity,
@@ -42,24 +42,43 @@ export function ProviderHealthDashboard() {
   const [providers, setProviders] = useState<ProviderData[]>([]);
   const [loading, setLoading] = useState(true);
   const [actingOn, setActingOn] = useState<string | null>(null);
+  const errorRef = useRef(error);
+  errorRef.current = error;
+  const mountedRef = useRef(true);
+  const latestFetchIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const fetchProviders = useCallback(async () => {
+    const requestId = ++latestFetchIdRef.current;
     try {
       const res = await fetch("/api/developer/providers");
+      if (!mountedRef.current || requestId !== latestFetchIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (!mountedRef.current || requestId !== latestFetchIdRef.current) return;
         setProviders(data.providers || []);
       }
     } catch {
-      error("Network Error", "Could not load provider health records.");
+      if (!mountedRef.current || requestId !== latestFetchIdRef.current) return;
+      errorRef.current("Network Error", "Could not load provider health records.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestId === latestFetchIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [error]);
+  }, []);
 
   useEffect(() => {
-    fetchProviders();
-    const interval = setInterval(fetchProviders, 15000);
+    void fetchProviders();
+    const interval = setInterval(() => {
+      void fetchProviders();
+    }, 15000);
     return () => clearInterval(interval);
   }, [fetchProviders]);
 

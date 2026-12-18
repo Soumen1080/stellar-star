@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Ban } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -34,6 +34,21 @@ export function VoidExpenseModal({
   const { success, error: toastError } = useToast();
   // One key per void, reused on retry so a lost response cannot void twice (#412).
   const voidKey = useRef(createIdempotencyKeyHolder());
+  const prevExpenseIdRef = useRef(expense.id);
+  const wasOpenRef = useRef(open);
+
+  useEffect(() => {
+    const expenseChanged = prevExpenseIdRef.current !== expense.id;
+    const justOpened = open && !wasOpenRef.current;
+    prevExpenseIdRef.current = expense.id;
+    wasOpenRef.current = open;
+
+    if (expenseChanged || justOpened) {
+      setReason("");
+      setError(null);
+      voidKey.current = createIdempotencyKeyHolder();
+    }
+  }, [open, expense.id]);
 
   const trimmed = reason.trim();
   const isValid = trimmed.length >= MIN_AUDIT_REASON_LENGTH && trimmed.length <= MAX_AUDIT_REASON_LENGTH;

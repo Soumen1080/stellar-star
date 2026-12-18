@@ -109,6 +109,15 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
   const [poolBalance, setPoolBalance] = useState<string | null>(null);
   const [depositLoading, setDepositLoading] = useState(false);
   const balanceRefreshTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const mountedRef = useRef(true);
+  const pendingOnChainRef = useRef<PendingOnChainRecord | null>(pendingOnChain);
+  pendingOnChainRef.current = pendingOnChain;
+  const publicKeyRef = useRef(publicKey);
+  publicKeyRef.current = publicKey;
+  const expenseIdRef = useRef(expenseId);
+  expenseIdRef.current = expenseId;
+  const recoveryRequestIdRef = useRef(0);
+  const poolBalanceRequestRef = useRef(0);
 
   const scheduleBalanceRefresh = useCallback((delayMs: number) => {
     const timer = setTimeout(() => {
@@ -120,9 +129,13 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
 
   // Confirmation refreshes are useful while mounted, but must not fire after
   // a route change or wallet switch where they can update a stale hook.
-  useEffect(() => () => {
-    for (const timer of balanceRefreshTimers.current) clearTimeout(timer);
-    balanceRefreshTimers.current = [];
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const timer of balanceRefreshTimers.current) clearTimeout(timer);
+      balanceRefreshTimers.current = [];
+    };
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -132,6 +145,8 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
   /** Write to localStorage then update state. */
   const persistPendingOnChain = useCallback(
     (record: PendingOnChainRecord) => {
+      recoveryRequestIdRef.current += 1;
+      pendingOnChainRef.current = record;
       if (publicKey) savePendingOnChain(publicKey, record);
       setPendingOnChainState(record);
     },
@@ -140,6 +155,8 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
 
   /** Wipe from localStorage then clear state. */
   const clearPersistedPendingOnChain = useCallback(() => {
+    recoveryRequestIdRef.current += 1;
+    pendingOnChainRef.current = null;
     if (publicKey) clearPendingOnChain(publicKey, expenseId);
     setPendingOnChainState(null);
   }, [publicKey, expenseId]);
@@ -182,47 +199,22 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
-    if (demo || !publicKey) return;
+    const requestId = ++recoveryRequestIdRef.current;
+    let cancelled = false;
 
-    // 1. Device-agnostic reconciliation: check Supabase settlement intents (read-only without wallet popup)
-    reconcilePendingIntentsForWallet(publicKey, undefined, { allowActiveSubmission: false }).then((results) => {
-      // Find if the current expense has a pending on-chain record that needs signing
-      const needsSignature = results.find(
-        (r) => r.needsOnChainSignature && r.intentId.includes(expenseId)
-      );
+    if (demo || !publicKey) {
+      pendingOnChainRef.current = null;
+      setPendingOnChainState(null);
+      setPaymentState({ status: "idle" });
+      return () => {
+        cancelled = true;
+      };
+    }
 
-      if (needsSignature) {
-        // If the intent is not already loaded, populate it so Retry works.
-        // The functional update avoids a stale closure while keeping this
-        // one-time restore tied only to the wallet/expense pair.
-        setPendingOnChainState((previous) => {
-          if (previous) return previous;
-           const record: PendingOnChainRecord = {
-             memberPublicKey: needsSignature.intent.memberWallet,
-             tripId: needsSignature.intent.tripId,
-             expenseId: needsSignature.intent.expenseId,
-             payerPublicKey: needsSignature.intent.payerWallet,
-             amountXlm: needsSignature.intent.amount,
-             memoText: "", // Re-recording on chain doesn't strictly need memo
-             txHash: needsSignature.intent.txHash!,
-             ledger: needsSignature.intent.ledger ?? 0,
-           };
-           return record;
-        });
-
-        setPaymentState({
-          status: "partial_success",
-          hash: needsSignature.intent.txHash!,
-          ledger: needsSignature.intent.ledger ?? 0,
-          onChain: false,
-          message: "A previous on-chain recording attempt requires your signature. Click Retry to complete it.",
-        });
-      }
-    }).catch(() => {});
-
-    // 2. Restore local retry state if present
+    // 1. Restore local retry state first if present for the active (wallet, expense)
     const restored = loadPendingOnChain(publicKey, expenseId);
     if (restored) {
+      pendingOnChainRef.current = restored;
       setPendingOnChainState(restored);
       setPaymentState({
         status: "partial_success",
@@ -231,23 +223,66 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
         onChain: false,
         message: "A previous on-chain recording attempt failed. Click Retry to complete it.",
       });
+    } else {
+      pendingOnChainRef.current = null;
+      setPendingOnChainState(null);
+      setPaymentState({ status: "idle" });
     }
-    // Only run once per (publicKey, expenseId) combination — intentional deps.
-  }, [publicKey, expenseId]);
+
+    // 2. Device-agnostic reconciliation: check Supabase settlement intents (read-only without wallet popup)
+    reconcilePendingIntentsForWallet(publicKey, undefined, { allowActiveSubmission: false }).then((results) => {
+      if (cancelled || !mountedRef.current || requestId !== recoveryRequestIdRef.current) return;
+      // Never let a late recovery response overwrite an active or replacement pending transaction.
+      if (pendingOnChainRef.current) return;
+
+      const needsSignature = results.find(
+        (r) => r.needsOnChainSignature && r.intentId.includes(expenseId),
+      );
+
+      if (needsSignature && needsSignature.intent.txHash) {
+        const record: PendingOnChainRecord = {
+          memberPublicKey: needsSignature.intent.memberWallet,
+          tripId: needsSignature.intent.tripId,
+          expenseId: needsSignature.intent.expenseId,
+          payerPublicKey: needsSignature.intent.payerWallet,
+          amountXlm: needsSignature.intent.amount,
+          memoText: "", // Re-recording on chain doesn't strictly need memo
+          txHash: needsSignature.intent.txHash,
+          ledger: needsSignature.intent.ledger ?? 0,
+        };
+        pendingOnChainRef.current = record;
+        setPendingOnChainState(record);
+        setPaymentState({
+          status: "partial_success",
+          hash: record.txHash,
+          ledger: record.ledger,
+          onChain: false,
+          message: "A previous on-chain recording attempt requires your signature. Click Retry to complete it.",
+        });
+      }
+    }).catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [demo, publicKey, expenseId]);
 
   // ---------------------------------------------------------------------------
   // Pool balance
   // ---------------------------------------------------------------------------
 
   const loadPoolBalance = useCallback(async () => {
+    const requestId = ++poolBalanceRequestRef.current;
     if (demo || !publicKey) {
       setPoolBalance(null);
       return;
     }
     try {
       const balanceStroops = await getPoolBalanceStroops(publicKey, publicKey);
+      if (!mountedRef.current || requestId !== poolBalanceRequestRef.current) return;
       setPoolBalance(stroopsToXlm(balanceStroops));
     } catch (err) {
+      if (!mountedRef.current || requestId !== poolBalanceRequestRef.current) return;
       console.error("Failed to load pool balance:", err);
       setPoolBalance(null);
     }
@@ -322,20 +357,28 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
       });
       return;
     }
-    if (!pendingOnChain) return;
+    const target = pendingOnChainRef.current;
+    if (!target) return;
+    const isCurrentTarget = () =>
+      mountedRef.current &&
+      pendingOnChainRef.current?.txHash === target.txHash &&
+      publicKeyRef.current === target.memberPublicKey &&
+      expenseIdRef.current === target.expenseId;
+
     const requestId = createRequestId();
 
     const poolCheck = await precheckPoolBalance(
-      pendingOnChain.memberPublicKey,
-      pendingOnChain.memberPublicKey,
-      pendingOnChain.amountXlm,
+      target.memberPublicKey,
+      target.memberPublicKey,
+      target.amountXlm,
     );
+    if (!isCurrentTarget()) return;
     if (!poolCheck.ok) {
       const msg = poolCheck.error ?? "Pool balance precheck failed.";
       setPaymentState({
         status: "partial_success",
-        hash: pendingOnChain.txHash,
-        ledger: pendingOnChain.ledger,
+        hash: target.txHash,
+        ledger: target.ledger,
         onChain: false,
         message: msg,
       });
@@ -348,8 +391,9 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
     // The oracle re-verifies against Horizon itself; there is no point doing a
     // client-side check first, and its verdict would carry no weight anyway.
     // Installments are attested and recorded under their own claim id (#325).
-    const claimExpenseId = pendingOnChain.claimId ?? pendingOnChain.expenseId;
-    const attested = await fetchAttestation({ ...pendingOnChain, expenseId: claimExpenseId, requestId });
+    const claimExpenseId = target.claimId ?? target.expenseId;
+    const attested = await fetchAttestation({ ...target, expenseId: claimExpenseId, requestId });
+    if (!isCurrentTarget()) return;
 
     if (!attested.ok) {
       reportError(
@@ -357,9 +401,9 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
         new Error(attested.message),
         {
           stage: "retryOnChainRecord",
-          tripId: pendingOnChain.tripId,
-          expenseId: pendingOnChain.expenseId,
-          txHash: pendingOnChain.txHash,
+          tripId: target.tripId,
+          expenseId: target.expenseId,
+          txHash: target.txHash,
           retryable: attested.retryable,
         },
         "error",
@@ -367,8 +411,8 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
       );
       setPaymentState({
         status: "partial_success",
-        hash: pendingOnChain.txHash,
-        ledger: pendingOnChain.ledger,
+        hash: target.txHash,
+        ledger: target.ledger,
         onChain: false,
         message: attested.message,
       });
@@ -380,12 +424,15 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
     }
 
     const contractResult = await recordPaymentOnChain({
-      ...pendingOnChain,
+      ...target,
       expenseId: claimExpenseId,
       requestId,
       attestation: attested.attestation,
-      onStatus: (step) => setPaymentState({ status: "recording", step }),
+      onStatus: (step) => {
+        if (isCurrentTarget()) setPaymentState({ status: "recording", step });
+      },
     });
+    if (!isCurrentTarget()) return;
 
     if (!contractResult.success) {
       const msg = contractResult.error ?? "On-chain retry failed.";
@@ -394,17 +441,17 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
         new Error(msg),
         {
           stage: "retryOnChainRecord",
-          tripId: pendingOnChain.tripId,
-          expenseId: pendingOnChain.expenseId,
-          txHash: pendingOnChain.txHash,
+          tripId: target.tripId,
+          expenseId: target.expenseId,
+          txHash: target.txHash,
         },
         "error",
         requestId,
       );
       setPaymentState({
         status: "partial_success",
-        hash: pendingOnChain.txHash,
-        ledger: pendingOnChain.ledger,
+        hash: target.txHash,
+        ledger: target.ledger,
         onChain: false,
         message: msg,
       });
@@ -412,12 +459,12 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
       return;
     }
 
-    if (pendingOnChain.claimId && pendingOnChain.memberId) {
-      updateInstallmentProofRow(pendingOnChain.expenseId, pendingOnChain.memberId, pendingOnChain.txHash, {
+    if (target.claimId && target.memberId) {
+      updateInstallmentProofRow(target.expenseId, target.memberId, target.txHash, {
         verified: true,
         onChain: true,
         attestationNonce: attested.attestation.claim.nonce,
-        ledger: contractResult.ledger ?? pendingOnChain.ledger,
+        ledger: contractResult.ledger ?? target.ledger,
       }).catch(() => {});
     }
 
@@ -425,13 +472,13 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
     clearPersistedPendingOnChain();
     setPaymentState({
       status: "success",
-      hash: pendingOnChain.txHash,
-      ledger: contractResult.ledger ?? pendingOnChain.ledger,
+      hash: target.txHash,
+      ledger: contractResult.ledger ?? target.ledger,
       onChain: true,
     });
     toastSuccess("On-chain record recovered", "Payment is now confirmed in the contract.");
     loadPoolBalance();
-  }, [pendingOnChain, toastError, toastSuccess, loadPoolBalance, clearPersistedPendingOnChain]);
+  }, [demo, toastError, toastSuccess, loadPoolBalance, clearPersistedPendingOnChain]);
 
   // ---------------------------------------------------------------------------
   // payShare — persists pending record on partial failure
@@ -572,7 +619,7 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
           payerWallet: payerWalletAddress,
           memberWallet: publicKey,
           amount: payAmount,
-          txHash: pendingOnChain?.txHash,
+          txHash: pendingOnChainRef.current?.txHash,
           ...(plan.isInstallment ? { installmentSeq: plan.seq } : {}),
         });
 
@@ -907,7 +954,6 @@ export function usePayment({ expenseId }: UsePaymentOpts) {
       buildAndPersistPending,
       scheduleBalanceRefresh,
       network,
-      pendingOnChain?.txHash,
     ],
   );
 
