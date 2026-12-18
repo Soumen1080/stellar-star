@@ -79,7 +79,7 @@
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "autoprefixer": "^10.5.0",
-    "eslint": "^9",
+    "eslint": "^10",
     "eslint-config-next": "^15.5.26",
     "fast-check": "^4.9.0",
     "jest": "^30.5.2",
