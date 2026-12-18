@@ -439,3 +439,47 @@ describe("silent session renewal & refresh endpoint (Issue #230)", () => {
     expect(body.claims.walletAddress).toBe(TEST_WALLET);
   });
 });
+
+describe("wallet challenge error classification (#519)", () => {
+  const prevSecret = process.env.SUPABASE_JWT_SECRET;
+  const prevJwtSecret = process.env.JWT_SECRET;
+  const prevActiveId = process.env.JWT_ACTIVE_KEY_ID;
+  const prevKeys = process.env.JWT_SIGNING_KEYS;
+
+  afterEach(() => {
+    if (prevSecret === undefined) delete process.env.SUPABASE_JWT_SECRET;
+    else process.env.SUPABASE_JWT_SECRET = prevSecret;
+    if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwtSecret;
+    if (prevActiveId === undefined) delete process.env.JWT_ACTIVE_KEY_ID;
+    else process.env.JWT_ACTIVE_KEY_ID = prevActiveId;
+    if (prevKeys === undefined) delete process.env.JWT_SIGNING_KEYS;
+    else process.env.JWT_SIGNING_KEYS = prevKeys;
+  });
+
+  it("returns INVALID_WALLET_ADDRESS without leaking diagnostics for bad addresses", async () => {
+    const res = await challengeGET(mockRequest("http://localhost/api/auth/challenge?address=invalid"));
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.code).toBe("INVALID_WALLET_ADDRESS");
+  });
+
+  it("returns AUTH_NOT_CONFIGURED without exposing secret names or config values", async () => {
+    delete process.env.SUPABASE_JWT_SECRET;
+    delete process.env.JWT_SECRET;
+    delete process.env.JWT_ACTIVE_KEY_ID;
+    delete process.env.JWT_SIGNING_KEYS;
+
+    const keypair = Keypair.random();
+    const res = await challengeGET(
+      mockRequest(`http://localhost/api/auth/challenge?address=${keypair.publicKey()}`),
+    );
+    const body = await res.json();
+
+    expect(res.status).toBe(503);
+    expect(body.code).toBe("AUTH_NOT_CONFIGURED");
+    expect(body.error).not.toMatch(/JWT_ACTIVE_KEY_ID|JWT_SIGNING_KEYS|SUPABASE_JWT_SECRET|JWT_SECRET/i);
+    expect(body.xdr).toBeUndefined();
+    expect(body.nonce).toBeUndefined();
+  });
+});
