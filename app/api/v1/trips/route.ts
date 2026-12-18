@@ -12,6 +12,7 @@ import type { Trip } from "@/types/trip";
 import { parseJsonBody, limitedJson, responseLimitFor } from "@/lib/api/bodyLimits";
 import { toPublicErrorResponse } from "@/lib/api/errors";
 import { CursorError, parseLimit } from "@/lib/pagination/keyset";
+import { validateCreateTripRequest } from "@/lib/api/validators";
 
 /** Every JSON response here is size-capped (#418). */
 const respond = (body: unknown, init?: ResponseInit) =>
@@ -89,77 +90,77 @@ export async function POST(request: NextRequest) {
   const { tokenPayload, ip, userAgent } = auth.context;
   const idempotencyKey = auth.context.idempotencyKey as string;
 
-  let body: any;
   const parsedBody = await parseJsonBody(request, { route: "/api/v1/trips", format: "v1" });
   if (!parsedBody.ok) return parsedBody.response;
-  body = parsedBody.value;
 
-  if (!body.name || typeof body.name !== "string" || !body.name.trim()) {
-    return respond(
-      { error: { code: "VALIDATION_FAILED", message: "Trip name is required.", status: 400 } },
-      { status: 400 }
-    );
-  }
-
-  if (!Array.isArray(body.members) || body.members.length === 0) {
+  const validation = validateCreateTripRequest(parsedBody.value);
+  if (!validation.ok) {
     return respond(
       {
         error: {
           code: "VALIDATION_FAILED",
-          message: "Trip must include at least one member.",
+          message: validation.message,
           status: 400,
+          fields: validation.errors,
         },
       },
-      { status: 400 }
+      { status: 400 },
     );
   }
+  const validated = validation.value;
 
-  const response = await runIdempotentMutation({
-    request,
-    client: apiIdempotencyClient(),
-    key: idempotencyKey,
-    replayFields: replayFieldsUnder("data", TRIP_REPLAY_FIELDS),
-    principal: tokenPayload.walletAddress,
-    payload: body,
-    format: "v1",
-    execute: async () => {
-      const tripId = crypto.randomUUID();
-      const newTrip: Trip = {
-        id: tripId,
-        name: body.name.trim(),
-        description: body.description?.trim() || "",
-        members: body.members.map((m: any) => ({
-          id: crypto.randomUUID(),
-          name: String(m.name || "").trim(),
-          walletAddress: m.wallet_address ? String(m.wallet_address).trim().toUpperCase() : undefined,
-        })),
-        expenseIds: [],
-        startsOn: body.starts_on || undefined,
-        endsOn: body.ends_on || undefined,
-        createdAt: new Date().toISOString(),
-        settled: false,
-        createdByWallet: tokenPayload.walletAddress,
-      };
+  let response: Response;
+  try {
+    response = await runIdempotentMutation({
+      request,
+      client: apiIdempotencyClient(),
+      key: idempotencyKey,
+      replayFields: replayFieldsUnder("data", TRIP_REPLAY_FIELDS),
+      principal: tokenPayload.walletAddress,
+      payload: parsedBody.value,
+      format: "v1",
+      execute: async () => {
+        const tripId = crypto.randomUUID();
+        const newTrip: Trip = {
+          id: tripId,
+          name: validated.name,
+          description: validated.description,
+          members: validated.members,
+          expenseIds: [],
+          startsOn: validated.startsOn,
+          endsOn: validated.endsOn,
+          createdAt: new Date().toISOString(),
+          settled: false,
+          createdByWallet: tokenPayload.walletAddress,
+        };
 
-      const created = await insertTrip(newTrip);
+        const created = await insertTrip(newTrip);
 
-      // Dispatch webhook event
-      enqueueWebhookEvent({
-        id: created.id,
-        event: "trip.created",
-        data: {
-          trip_id: created.id,
-          name: created.name,
-          member_count: created.members.length,
-          created_by_wallet: created.createdByWallet,
-          created_at: created.createdAt,
-        },
-        walletAddress: tokenPayload.walletAddress,
-      }).catch(() => {});
+        // Dispatch webhook event
+        enqueueWebhookEvent({
+          id: created.id,
+          event: "trip.created",
+          data: {
+            trip_id: created.id,
+            name: created.name,
+            member_count: created.members.length,
+            created_by_wallet: created.createdByWallet,
+            created_at: created.createdAt,
+          },
+          walletAddress: tokenPayload.walletAddress,
+        }).catch(() => {});
 
-      return respond({ data: created }, { status: 201 });
-    },
-  });
+        return respond({ data: created }, { status: 201 });
+      },
+    });
+  } catch (err) {
+    return toPublicErrorResponse(err, {
+      format: "v1",
+      fallbackMessage: "Failed to create trip.",
+      route: "/api/v1/trips",
+      method: "POST",
+    });
+  }
 
   recordAuditLog({
     timestamp: new Date().toISOString(),

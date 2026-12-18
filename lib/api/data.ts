@@ -7,8 +7,12 @@ import {
   toKeysetPage,
 } from "@/lib/pagination/keyset";
 import type { Trip } from "@/types/trip";
-import type { Member } from "@/types/expense";
 import type { Expense } from "@/types/expense";
+import {
+  DatabaseRowMappingError,
+  parseDatabaseExpenseRow,
+  parseDatabaseTripRow,
+} from "@/lib/api/validators";
 
 declare global {
   var stellarStarSandboxTrips: Trip[] | undefined;
@@ -31,42 +35,33 @@ export async function fetchPermittedTrips(
   const keyset = decodeCursor(cursor);
 
   if (isServerSupabaseConfigured()) {
-    try {
-      const client = createServiceRoleClient();
-      if (client) {
-        let query = client
-          .from("trips")
-          .select("*")
-          .contains("member_wallets", [normalized])
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: false });
+    const client = createServiceRoleClient();
+    if (client) {
+      let query = client
+        .from("trips")
+        .select("*")
+        .contains("member_wallets", [normalized])
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false });
 
-        if (keyset) {
-          query = query.or(keysetOrFilter(keyset));
-        }
-
-        const { data, error } = await query.limit(limit + 1);
-        if (!error && Array.isArray(data)) {
-          const hasMore = data.length > limit;
-          const sliced = data.slice(0, limit);
-          const mapped: Trip[] = sliced.map((row: any) => ({
-            id: row.id,
-            name: row.name,
-            description: row.description ?? "",
-            members: Array.isArray(row.members) ? row.members : [],
-            expenseIds: Array.isArray(row.expense_ids) ? row.expense_ids : [],
-            startsOn: row.starts_on ?? undefined,
-            endsOn: row.ends_on ?? undefined,
-            createdAt: row.created_at,
-            settled: Boolean(row.settled),
-            createdByWallet: row.created_by_wallet,
-          }));
-
-          const page = toKeysetPage(mapped, limit, (t) => t);
-          return { trips: page.data, hasMore, nextCursor: page.pagination.nextCursor };
-        }
+      if (keyset) {
+        query = query.or(keysetOrFilter(keyset));
       }
-    } catch {}
+
+      const { data, error } = await query.limit(limit + 1);
+      if (error) {
+        throw error;
+      }
+      if (Array.isArray(data)) {
+        const hasMore = data.length > limit;
+        const sliced = data.slice(0, limit);
+        const mapped: Trip[] = sliced.map((row: unknown) => parseDatabaseTripRow(row));
+
+        const page = toKeysetPage(mapped, limit, (t) => t);
+        return { trips: page.data, hasMore, nextCursor: page.pagination.nextCursor };
+      }
+      throw new DatabaseRowMappingError("Unexpected non-array response from trips query.");
+    }
   }
 
   // Fallback to sandbox in-memory store
@@ -92,38 +87,34 @@ export async function fetchTripById(
   const normalized = walletAddress.trim().toUpperCase();
 
   if (isServerSupabaseConfigured()) {
-    try {
-      const client = createServiceRoleClient();
-      if (client) {
-        const { data, error } = await client
-          .from("trips")
-          .select("*")
-          .eq("id", tripId)
-          .single();
+    const client = createServiceRoleClient();
+    if (client) {
+      const { data, error } = await client
+        .from("trips")
+        .select("*")
+        .eq("id", tripId)
+        .single();
 
-        if (!error && data) {
-          const isMember =
-            data.created_by_wallet?.toUpperCase() === normalized ||
-            (Array.isArray(data.member_wallets) &&
-              data.member_wallets.map((w: string) => w.toUpperCase()).includes(normalized));
-
-          if (!isMember) return null;
-
-          return {
-            id: data.id,
-            name: data.name,
-            description: data.description ?? "",
-            members: (Array.isArray(data.members) ? data.members : []) as unknown as Member[],
-            expenseIds: Array.isArray(data.expense_ids) ? data.expense_ids : [],
-            startsOn: data.starts_on ?? undefined,
-            endsOn: data.ends_on ?? undefined,
-            createdAt: data.created_at,
-            settled: Boolean(data.settled),
-            createdByWallet: data.created_by_wallet,
-          };
-        }
+      if (error) {
+        if ((error as { code?: string }).code === "PGRST116") return null;
+        throw error;
       }
-    } catch {}
+      if (!data) return null;
+
+      const rowRecord = data as Record<string, unknown>;
+      const createdByWallet =
+        typeof rowRecord.created_by_wallet === "string" ? rowRecord.created_by_wallet : "";
+      const memberWallets = Array.isArray(rowRecord.member_wallets)
+        ? rowRecord.member_wallets.filter((w): w is string => typeof w === "string")
+        : [];
+      const isMember =
+        createdByWallet.toUpperCase() === normalized ||
+        memberWallets.map((w) => w.toUpperCase()).includes(normalized);
+
+      if (!isMember) return null;
+
+      return parseDatabaseTripRow(data);
+    }
   }
 
   const found = sandboxTrips.find((t) => t.id === tripId);
@@ -138,27 +129,32 @@ export async function fetchTripById(
 
 export async function insertTrip(trip: Trip): Promise<Trip> {
   if (isServerSupabaseConfigured()) {
-    try {
-      const client = createServiceRoleClient();
-      if (client) {
-        const memberWallets = trip.members
-          .map((m) => m.walletAddress?.trim().toUpperCase())
-          .filter(Boolean) as string[];
+    const client = createServiceRoleClient();
+    if (client) {
+      const memberWallets = trip.members
+        .map((m) => m.walletAddress?.trim().toUpperCase())
+        .filter((w): w is string => Boolean(w));
 
-        await (client.from("trips") as any).insert({
-          id: trip.id,
-          name: trip.name,
-          description: trip.description || null,
-          members: trip.members as any,
-          expense_ids: trip.expenseIds as any,
-          starts_on: trip.startsOn || null,
-          ends_on: trip.endsOn || null,
-          settled: trip.settled,
-          created_by_wallet: trip.createdByWallet?.toUpperCase() || "",
-          member_wallets: memberWallets,
-        });
+      const insertPayload: Record<string, unknown> = {
+        id: trip.id,
+        name: trip.name,
+        description: trip.description || null,
+        members: trip.members,
+        expense_ids: trip.expenseIds,
+        starts_on: trip.startsOn || null,
+        ends_on: trip.endsOn || null,
+        settled: trip.settled,
+        created_by_wallet: trip.createdByWallet?.toUpperCase() || "",
+        member_wallets: memberWallets,
+      };
+      const tripsTable = client.from("trips") as unknown as {
+        insert: (values: Record<string, unknown>) => Promise<{ error: unknown }>;
+      };
+      const { error } = await tripsTable.insert(insertPayload);
+      if (error) {
+        throw error;
       }
-    } catch {}
+    }
   }
 
   sandboxTrips.unshift(trip);
@@ -175,33 +171,23 @@ export async function fetchExpensesForTrip(
   if (!trip) return { expenses: [], hasMore: false };
 
   if (isServerSupabaseConfigured()) {
-    try {
-      const client = createServiceRoleClient();
-      if (client) {
-        const { data, error } = await client
-          .from("expenses")
-          .select("*")
-          .in("id", trip.expenseIds)
-          .limit(limit);
+    const client = createServiceRoleClient();
+    if (client) {
+      const { data, error } = await client
+        .from("expenses")
+        .select("*")
+        .in("id", trip.expenseIds)
+        .limit(limit);
 
-        if (!error && Array.isArray(data)) {
-          const mapped: Expense[] = data.map((row: any) => ({
-            id: row.id,
-            title: row.title,
-            description: row.description,
-            totalAmount: row.total_amount,
-            currency: row.currency,
-            settled: Boolean(row.settled),
-            paidByMemberId: row.paid_by_member_id,
-            splitMode: row.split_mode,
-            members: row.members ?? [],
-            shares: row.shares ?? [],
-            createdAt: row.created_at,
-          }));
-          return { expenses: mapped, hasMore: false };
-        }
+      if (error) {
+        throw error;
       }
-    } catch {}
+      if (Array.isArray(data)) {
+        const mapped: Expense[] = data.map((row: unknown) => parseDatabaseExpenseRow(row));
+        return { expenses: mapped, hasMore: false };
+      }
+      throw new DatabaseRowMappingError("Unexpected non-array response from expenses query.");
+    }
   }
 
   const expenses = sandboxExpenses.filter((e) => trip.expenseIds.includes(e.id)).slice(0, limit);

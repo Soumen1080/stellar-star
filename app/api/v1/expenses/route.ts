@@ -11,6 +11,10 @@ import { memberHasPermission } from "@/lib/trip/roles";
 import { enqueueWebhookEvent } from "@/lib/api/webhooks";
 import type { Expense } from "@/types/expense";
 import { parseJsonBody, limitedJson, responseLimitFor } from "@/lib/api/bodyLimits";
+import { toPublicErrorResponse } from "@/lib/api/errors";
+import { CursorError, parseLimit } from "@/lib/pagination/keyset";
+import { calculateAllShares } from "@/lib/split/calculator";
+import { validateCreateExpenseRequest } from "@/lib/api/validators";
 
 /** Every JSON response here is size-capped (#418). */
 const respond = (body: unknown, init?: ResponseInit) =>
@@ -32,7 +36,6 @@ export async function GET(request: NextRequest) {
   const { tokenPayload, ip, userAgent } = auth.context;
   const url = new URL(request.url);
   const tripId = url.searchParams.get("trip_id");
-  const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "20", 10), 1), 100);
 
   if (!tripId) {
     return respond(
@@ -47,11 +50,30 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const { expenses, hasMore } = await fetchExpensesForTrip(
-    tripId,
-    tokenPayload.walletAddress,
-    limit
-  );
+  let limit: number;
+  let result: Awaited<ReturnType<typeof fetchExpensesForTrip>>;
+  try {
+    limit = parseLimit(url.searchParams.get("limit"));
+    result = await fetchExpensesForTrip(
+      tripId,
+      tokenPayload.walletAddress,
+      limit
+    );
+  } catch (err) {
+    if (err instanceof CursorError) {
+      return respond(
+        { error: { code: "INVALID_PAGINATION", message: err.message, status: 400 } },
+        { status: 400 },
+      );
+    }
+    return toPublicErrorResponse(err, {
+      format: "v1",
+      fallbackMessage: "Failed to load expenses.",
+      route: "/api/v1/expenses",
+      method: "GET",
+    });
+  }
+  const { expenses, hasMore } = result;
 
   recordAuditLog({
     timestamp: new Date().toISOString(),
@@ -89,28 +111,48 @@ export async function POST(request: NextRequest) {
   const { tokenPayload, ip, userAgent } = auth.context;
   const idempotencyKey = auth.context.idempotencyKey as string;
 
-  let body: any;
   const parsedBody = await parseJsonBody(request, { route: "/api/v1/expenses", format: "v1" });
   if (!parsedBody.ok) return parsedBody.response;
-  body = parsedBody.value;
 
-  const { trip_id, title, total_amount, currency, split_mode } = body;
+  const rawBody = parsedBody.value;
+  const tripId =
+    typeof rawBody === "object" &&
+    rawBody !== null &&
+    !Array.isArray(rawBody) &&
+    typeof (rawBody as Record<string, unknown>).trip_id === "string"
+      ? ((rawBody as Record<string, unknown>).trip_id as string).trim()
+      : "";
 
-  if (!trip_id || !title || !total_amount) {
+  if (!tripId) {
+    const preValidation = validateCreateExpenseRequest(rawBody, [], tokenPayload.walletAddress);
     return respond(
       {
         error: {
           code: "VALIDATION_FAILED",
-          message: "Fields 'trip_id', 'title', and 'total_amount' are required.",
+          message: preValidation.ok ? "trip_id is required." : preValidation.message,
           status: 400,
+          fields: preValidation.ok
+            ? [{ field: "trip_id", message: "trip_id is required." }]
+            : preValidation.errors,
         },
       },
-      { status: 400 }
+      { status: 400 },
     );
   }
 
-  // Authorization check on trip
-  const trip = await fetchTripById(trip_id, tokenPayload.walletAddress);
+  let trip: Awaited<ReturnType<typeof fetchTripById>>;
+  try {
+    // Authorization check on trip
+    trip = await fetchTripById(tripId, tokenPayload.walletAddress);
+  } catch (err) {
+    return toPublicErrorResponse(err, {
+      format: "v1",
+      fallbackMessage: "Failed to load trip for expense creation.",
+      route: "/api/v1/expenses",
+      method: "POST",
+    });
+  }
+
   if (!trip) {
     return respond(
       {
@@ -139,59 +181,94 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const expenseInput = {
-    title: String(title).trim(),
-    description: body.description ? String(body.description).trim() : undefined,
-    totalAmount: String(total_amount),
-    currency: (currency || "XLM").toUpperCase(),
-    splitMode: split_mode === "custom" ? "custom" as const : "equal" as const,
-  };
-
-  const response = await runIdempotentMutation({
-    request,
-    client: apiIdempotencyClient(),
-    key: idempotencyKey,
-    replayFields: replayFieldsUnder("data", EXPENSE_REPLAY_FIELDS),
-    principal: tokenPayload.walletAddress,
-    payload: { trip_id, ...expenseInput },
-    format: "v1",
-    execute: async () => {
-      const expenseId = crypto.randomUUID();
-      const expense: Expense = {
-        id: expenseId,
-        ...expenseInput,
-        paidByMemberId: trip.members[0]?.id || crypto.randomUUID(),
-        members: trip.members,
-        shares: trip.members.map((m) => ({
-          memberId: m.id,
-          name: m.name,
-          amount: (parseFloat(total_amount) / (trip.members.length || 1)).toFixed(7),
-          paid: m.walletAddress === tokenPayload.walletAddress,
-        })),
-        createdAt: new Date().toISOString(),
-        settled: false,
-      };
-
-      const created = await insertExpense(expense, trip_id);
-
-      // Trigger webhook event
-      enqueueWebhookEvent({
-        id: created.id,
-        event: "expense.created",
-        walletAddress: tokenPayload.walletAddress,
-        data: {
-          expense_id: created.id,
-          trip_id,
-          title: created.title,
-          total_amount: created.totalAmount,
-          currency: created.currency,
-          created_at: created.createdAt,
+  const validation = validateCreateExpenseRequest(rawBody, trip.members, tokenPayload.walletAddress);
+  if (!validation.ok) {
+    return respond(
+      {
+        error: {
+          code: "VALIDATION_FAILED",
+          message: validation.message,
+          status: 400,
+          fields: validation.errors,
         },
-      }).catch(() => {});
+      },
+      { status: 400 },
+    );
+  }
+  const validated = validation.value;
 
-      return respond({ data: created }, { status: 201 });
-    },
-  });
+  let response: Response;
+  try {
+    response = await runIdempotentMutation({
+      request,
+      client: apiIdempotencyClient(),
+      key: idempotencyKey,
+      replayFields: replayFieldsUnder("data", EXPENSE_REPLAY_FIELDS),
+      principal: tokenPayload.walletAddress,
+      payload: {
+        trip_id: validated.tripId,
+        title: validated.title,
+        description: validated.description,
+        totalAmount: validated.totalAmount,
+        currency: validated.currency,
+        splitMode: validated.splitMode,
+        paidByMemberId: validated.paidByMemberId,
+        members: validated.members,
+      },
+      format: "v1",
+      execute: async () => {
+        const expenseId = crypto.randomUUID();
+        const computedShares = calculateAllShares(
+          validated.totalAmountMoney,
+          validated.members,
+          validated.splitMode,
+        ).map((share) => ({
+          ...share,
+          paid: share.memberId === validated.paidByMemberId,
+        }));
+
+        const expense: Expense = {
+          id: expenseId,
+          title: validated.title,
+          ...(validated.description !== undefined ? { description: validated.description } : {}),
+          totalAmount: validated.totalAmount,
+          currency: validated.currency,
+          splitMode: validated.splitMode,
+          paidByMemberId: validated.paidByMemberId,
+          members: validated.members,
+          shares: computedShares,
+          createdAt: new Date().toISOString(),
+          settled: false,
+        };
+
+        const created = await insertExpense(expense, validated.tripId);
+
+        // Trigger webhook event
+        enqueueWebhookEvent({
+          id: created.id,
+          event: "expense.created",
+          walletAddress: tokenPayload.walletAddress,
+          data: {
+            expense_id: created.id,
+            trip_id: validated.tripId,
+            title: created.title,
+            total_amount: created.totalAmount,
+            currency: created.currency,
+            created_at: created.createdAt,
+          },
+        }).catch(() => {});
+
+        return respond({ data: created }, { status: 201 });
+      },
+    });
+  } catch (err) {
+    return toPublicErrorResponse(err, {
+      format: "v1",
+      fallbackMessage: "Failed to create expense.",
+      route: "/api/v1/expenses",
+      method: "POST",
+    });
+  }
 
   recordAuditLog({
     timestamp: new Date().toISOString(),
