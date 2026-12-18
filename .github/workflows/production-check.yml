@@ -258,7 +258,7 @@ jobs:
         run: node scripts/recovery-drill.mjs --evidence-out release/evidence/restore-drill.json
 
       - name: Download evidence from upstream jobs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-evidence-*
           path: release/evidence
