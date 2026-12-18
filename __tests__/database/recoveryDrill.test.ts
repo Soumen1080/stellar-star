@@ -9,8 +9,10 @@
  *   - Restore drill proving recovery of sampled trip, expense history, invitation, and settlement intent.
  */
 
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 function deriveKey(passkey: string, salt: Buffer): Buffer {
@@ -245,5 +247,98 @@ describe("Supabase Backup & Disaster Recovery Drill (Issue #308)", () => {
     expect(intent.trip_id).toBe(trip.id);
     expect(intent.expense_id).toBe(exp2.id);
     expect(invite.trip_id).toBe(trip.id);
+  });
+});
+
+describe("Isolated Full Recovery Drill — DB, Storage, Outbox & Audits (Issue #480)", () => {
+  const ROOT = path.resolve(__dirname, "../..");
+
+  it("executes full isolated recovery drill, emits BAK-01 evidence, and reconciles trips, receipts, audits, and jobs", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "stellar-drill-test-"));
+    const evidencePath = path.join(tmpDir, "restore-drill.json");
+    try {
+      const stdout = execFileSync(
+        process.execPath,
+        ["scripts/recovery-drill.mjs", "--evidence-out", evidencePath, "--json"],
+        { cwd: ROOT, encoding: "utf8", timeout: 20_000 },
+      );
+
+      const cliResult = JSON.parse(stdout);
+      expect(cliResult.passed).toBe(true);
+      expect(cliResult.encryptedVerified).toBe(true);
+      expect(cliResult.tamperDetected).toBe(true);
+      expect(cliResult.wrongKeyRejected).toBe(true);
+      expect(cliResult.manifestTamperDetected).toBe(true);
+      expect(cliResult.pitrRestored).toBe(true);
+      expect(cliResult.walEntriesReplayed).toBe(5);
+      expect(cliResult.walEntriesExcludedAfterTarget).toBe(1);
+      expect(cliResult.objectInventoryRestored).toBe(true);
+      expect(cliResult.outboxRecovered).toBe(true);
+      expect(cliResult.reconciled).toEqual({
+        trips: true,
+        receipts: true,
+        audits: true,
+        jobs: true,
+      });
+      expect(cliResult.rpoMs).toBeGreaterThanOrEqual(0);
+      expect(cliResult.rpoMs).toBeLessThanOrEqual(300_000);
+      expect(cliResult.onChainRpoMs).toBe(0);
+      expect(cliResult.rtoMs).toBeGreaterThanOrEqual(0);
+      expect(cliResult.rtoMs).toBeLessThanOrEqual(1_800_000);
+
+      const envelope = JSON.parse(fs.readFileSync(evidencePath, "utf8"));
+      expect(envelope.name).toBe("restore-drill");
+      expect(envelope.source).toBe("scripts/recovery-drill.mjs");
+      expect(typeof envelope.collectedAt).toBe("string");
+      expect(envelope.data).toEqual(cliResult);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies encrypted backup archives with manifest checksums and rejects tampered backups via backup-supabase --verify", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "stellar-backup-verify-"));
+    const archivePath = path.join(tmpDir, "archive.enc.json");
+    const tamperedPath = path.join(tmpDir, "tampered.enc.json");
+    const passkey = "test-backup-verify-key-32-bytes!";
+
+    try {
+      const payload = {
+        metadata: { exportedAt: "2026-06-01T12:00:00.000Z", tables: { trips: 1, expense_receipts: 1 } },
+        tables: {
+          trips: [{ id: "trip-1", name: "Porto" }],
+          expense_receipts: [{ id: "rec-1", storage_path: "receipts/e1/r1.jpg" }],
+        },
+        storageInventory: [{ bucket: "expense-receipts", storagePath: "receipts/e1/r1.jpg" }],
+      };
+
+      const encrypted = encryptPayload(payload, passkey);
+      fs.writeFileSync(archivePath, JSON.stringify(encrypted), "utf8");
+
+      const verifyOut = execFileSync(
+        process.execPath,
+        ["scripts/backup-supabase.mjs", "--verify", archivePath],
+        { cwd: ROOT, encoding: "utf8", env: { ...process.env, BACKUP_ENCRYPTION_KEY: passkey }, timeout: 15_000 },
+      );
+      expect(verifyOut).toMatch(/Authentication tag verified/);
+      expect(verifyOut).toMatch(/Storage inventory objects: 1/);
+
+      const tampered = { ...encrypted };
+      const rawCipher = Buffer.from(tampered.ciphertext, "base64");
+      rawCipher[0] ^= 0xff;
+      tampered.ciphertext = rawCipher.toString("base64");
+      fs.writeFileSync(tamperedPath, JSON.stringify(tampered), "utf8");
+
+      expect(() =>
+        execFileSync(process.execPath, ["scripts/backup-supabase.mjs", "--verify", tamperedPath], {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...process.env, BACKUP_ENCRYPTION_KEY: passkey },
+          timeout: 15_000,
+        }),
+      ).toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

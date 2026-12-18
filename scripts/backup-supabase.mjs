@@ -20,20 +20,35 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(import.meta.dirname, "..");
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, "..");
 const BACKUPS_DIR = path.join(ROOT, "backups");
 
-const TABLES = [
+export const TABLES = [
   "schema_migrations",
   "users",
   "trips",
   "expenses",
   "trip_invites",
   "settlement_intents",
+  "expense_receipts",
+  "object_encryption_keys",
+  "private_object_metadata",
+  "object_access_logs",
+  "privileged_audit_log",
+  "audit_integrity_anchors",
+  "transactional_outbox",
+  "webhook_outbox",
+  "reconciliation_queue",
+  "reconciliation_worker_runs",
   "auth_challenges",
   "auth_rate_limits",
 ];
+
+export const STORAGE_BUCKETS = ["expense-receipts"];
 
 // ─── Output Helpers ──────────────────────────────────────────────────────────
 
@@ -147,16 +162,179 @@ export function decryptPayload(envelope, passkey) {
   return JSON.parse(decrypted.toString("utf8"));
 }
 
-// ─── Fetch Tables from Supabase ──────────────────────────────────────────────
+// ─── Manifest & Checksum Helpers ─────────────────────────────────────────────
+
+export function canonicalStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(canonicalStringify).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(value[k])}`).join(",")}}`;
+}
+
+export function sha256Hex(input) {
+  const buf = Buffer.isBuffer(input)
+    ? input
+    : typeof input === "string"
+      ? Buffer.from(input, "utf8")
+      : Buffer.from(canonicalStringify(input), "utf8");
+  return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+export function buildBackupManifest(tables, storageInventory = [], options = {}) {
+  const tableCounts = {};
+  const tableChecksums = {};
+  for (const [table, rows] of Object.entries(tables || {})) {
+    const normalized = Array.isArray(rows) ? rows : [];
+    tableCounts[table] = normalized.length;
+    tableChecksums[table] = sha256Hex(normalized);
+  }
+  const normalizedInventory = Array.isArray(storageInventory) ? storageInventory : [];
+  const storageInventoryChecksum = sha256Hex(normalizedInventory);
+  const pitrCheckpointAt = options.pitrCheckpointAt || options.exportedAt || new Date().toISOString();
+  const archiveChecksum = sha256Hex({
+    tableCounts,
+    tableChecksums,
+    storageObjectCount: normalizedInventory.length,
+    storageInventoryChecksum,
+    pitrCheckpointAt,
+  });
+  return {
+    version: "2.0",
+    pitrCheckpointAt,
+    walLsn: options.walLsn ?? null,
+    tableCounts,
+    tableChecksums,
+    storageObjectCount: normalizedInventory.length,
+    storageInventoryChecksum,
+    archiveChecksum,
+  };
+}
+
+export function verifyBackupArchive(dump) {
+  if (!dump || typeof dump !== "object" || !dump.tables || typeof dump.tables !== "object") {
+    throw new Error("Backup archive is missing tables payload.");
+  }
+
+  const metadataTables = dump.metadata?.tables || {};
+  for (const [table, declaredCount] of Object.entries(metadataTables)) {
+    const rows = dump.tables[table];
+    const actualCount = Array.isArray(rows) ? rows.length : 0;
+    if (actualCount !== declaredCount) {
+      throw new Error(`Row count mismatch for table "${table}": expected ${declaredCount}, found ${actualCount}.`);
+    }
+  }
+
+  const manifest = dump.manifest;
+  const storageInventory = Array.isArray(dump.storageInventory) ? dump.storageInventory : [];
+
+  if (manifest) {
+    for (const [table, expectedChecksum] of Object.entries(manifest.tableChecksums || {})) {
+      const actualChecksum = sha256Hex(Array.isArray(dump.tables[table]) ? dump.tables[table] : []);
+      if (actualChecksum !== expectedChecksum) {
+        throw new Error(`Checksum mismatch for table "${table}": manifest integrity check failed.`);
+      }
+    }
+
+    if (manifest.storageInventoryChecksum) {
+      const actualInvChecksum = sha256Hex(storageInventory);
+      if (actualInvChecksum !== manifest.storageInventoryChecksum) {
+        throw new Error("Storage inventory checksum mismatch: manifest integrity check failed.");
+      }
+    }
+
+    if (manifest.archiveChecksum) {
+      const expectedArchiveChecksum = sha256Hex({
+        tableCounts: manifest.tableCounts,
+        tableChecksums: manifest.tableChecksums,
+        storageObjectCount: storageInventory.length,
+        storageInventoryChecksum: manifest.storageInventoryChecksum,
+        pitrCheckpointAt: manifest.pitrCheckpointAt,
+      });
+      if (expectedArchiveChecksum !== manifest.archiveChecksum) {
+        throw new Error("Archive checksum mismatch: backup manifest tampered.");
+      }
+    }
+  }
+
+  return {
+    verified: true,
+    manifestValid: Boolean(manifest),
+    exportedAt: dump.metadata?.exportedAt || null,
+    pitrCheckpointAt: manifest?.pitrCheckpointAt || dump.metadata?.exportedAt || null,
+    tableCounts: Object.fromEntries(
+      Object.entries(dump.tables).map(([table, rows]) => [table, Array.isArray(rows) ? rows.length : 0]),
+    ),
+    storageObjectCount: storageInventory.length,
+  };
+}
+
+export function verifyEncryptedBackupFile(filePath, encryptionKey) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    throw new Error(`Backup file not found: ${filePath}`);
+  }
+  const raw = fs.readFileSync(filePath, "utf8");
+  const envelope = JSON.parse(raw);
+  const data = decryptPayload(envelope, encryptionKey);
+  const archiveReport = verifyBackupArchive(data);
+  return {
+    ...archiveReport,
+    algorithm: envelope.algorithm,
+    filePath,
+    data,
+  };
+}
+
+// ─── Fetch Tables & Storage Inventory from Supabase ──────────────────────────
+
+export async function dumpStorageInventory(supabaseUrl, serviceKey, buckets = STORAGE_BUCKETS) {
+  const inventory = [];
+  for (const bucket of buckets) {
+    try {
+      const res = await fetch(`${supabaseUrl}/storage/v1/object/list/${bucket}`, {
+        method: "POST",
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ prefix: "", limit: 1000, offset: 0 }),
+      });
+
+      if (!res.ok) {
+        warn(`Could not list storage bucket "${bucket}" (HTTP ${res.status}): ${await res.text()}`);
+        continue;
+      }
+
+      const objects = await res.json();
+      for (const obj of Array.isArray(objects) ? objects : []) {
+        inventory.push({
+          bucket,
+          storagePath: obj.name,
+          id: obj.id || null,
+          updatedAt: obj.updated_at || null,
+          createdAt: obj.created_at || null,
+          sizeBytes: obj.metadata?.size ?? null,
+          contentType: obj.metadata?.mimetype ?? null,
+        });
+      }
+      success(`Cataloged ${inventory.length} object(s) in storage bucket "${bucket}"`);
+    } catch (err) {
+      warn(`Failed to list storage bucket "${bucket}": ${err.message}`);
+    }
+  }
+  return inventory;
+}
 
 export async function dumpSupabaseData(supabaseUrl, serviceKey) {
+  const exportedAt = new Date().toISOString();
   const dump = {
     metadata: {
-      exportedAt: new Date().toISOString(),
+      exportedAt,
       supabaseUrl,
       tables: {},
     },
     tables: {},
+    storageInventory: [],
   };
 
   for (const table of TABLES) {
@@ -185,6 +363,9 @@ export async function dumpSupabaseData(supabaseUrl, serviceKey) {
       dump.metadata.tables[table] = 0;
     }
   }
+
+  dump.storageInventory = await dumpStorageInventory(supabaseUrl, serviceKey);
+  dump.manifest = buildBackupManifest(dump.tables, dump.storageInventory, { exportedAt });
 
   return dump;
 }
@@ -242,14 +423,16 @@ async function main() {
 
     log(`\n${BOLD}Verifying encrypted backup file:${RESET} ${filePath}`);
     try {
-      const raw = fs.readFileSync(filePath, "utf8");
-      const envelope = JSON.parse(raw);
-      const data = decryptPayload(envelope, encryptionKey);
+      const report = verifyEncryptedBackupFile(filePath, encryptionKey);
 
       success("Authentication tag verified: Ciphertext has not been tampered with.");
-      success(`Exported at: ${data.metadata?.exportedAt || "Unknown"}`);
+      if (report.manifestValid) {
+        success("Backup manifest checksums verified across all tables and storage inventory.");
+      }
+      success(`Exported at: ${report.exportedAt || "Unknown"}`);
+      log(`Storage inventory objects: ${report.storageObjectCount}`);
       log("\nTable row counts:");
-      for (const [table, count] of Object.entries(data.metadata?.tables || {})) {
+      for (const [table, count] of Object.entries(report.tableCounts)) {
         log(`  - ${table}: ${count} rows`);
       }
       process.exit(0);
@@ -277,10 +460,9 @@ async function main() {
     log(`\n${BOLD}Decrypting backup file:${RESET} ${filePath}`);
     let data;
     try {
-      const raw = fs.readFileSync(filePath, "utf8");
-      const envelope = JSON.parse(raw);
-      data = decryptPayload(envelope, encryptionKey);
-      success("Backup decrypted successfully.");
+      const report = verifyEncryptedBackupFile(filePath, encryptionKey);
+      data = report.data;
+      success("Backup decrypted and manifest verified successfully.");
     } catch (err) {
       fail(`Decryption failed: ${err.message}`);
       process.exit(1);
@@ -300,13 +482,17 @@ async function main() {
   if (!supabaseUrl || !serviceKey) {
     warn("Supabase credentials not configured in environment.");
     log("Creating empty encrypted baseline archive structure for offline drill...");
+    const exportedAt = new Date().toISOString();
+    const emptyTables = TABLES.reduce((acc, t) => ({ ...acc, [t]: [] }), {});
     const emptyDump = {
       metadata: {
-        exportedAt: new Date().toISOString(),
+        exportedAt,
         supabaseUrl: supabaseUrl || "offline-simulated",
         tables: TABLES.reduce((acc, t) => ({ ...acc, [t]: 0 }), {}),
       },
-      tables: TABLES.reduce((acc, t) => ({ ...acc, [t]: [] }), {}),
+      tables: emptyTables,
+      storageInventory: [],
+      manifest: buildBackupManifest(emptyTables, [], { exportedAt }),
     };
 
     if (!fs.existsSync(BACKUPS_DIR)) fs.mkdirSync(BACKUPS_DIR, { recursive: true });
@@ -332,9 +518,8 @@ async function main() {
   log(`Saved to: ${targetFile}`);
   log(`Algorithm: AES-256-GCM`);
   log(`Total tables: ${Object.keys(dump.tables).length}`);
+  log(`Storage inventory objects: ${dump.storageInventory.length}`);
 }
-
-import { fileURLToPath } from "node:url";
 
 const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 

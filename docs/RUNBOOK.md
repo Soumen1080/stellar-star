@@ -238,13 +238,12 @@ To rehearse disaster recovery and prove data recovery fidelity:
 ```bash
 npm run db:drill
 ```
-The drill executes an end-to-end recovery sequence on a canonical production slice:
-1. Exports and encrypts a sampled trip, multi-version expense history (with payment hashes), trip invitation, and settlement intent.
-2. Decrypts and reconstitutes the database state.
-3. Asserts deep equality, member list integrity, share balances, and transaction proof preservation.
-4. Asserts cross-referential integrity across relational foreign keys.
-5. Verifies tamper resistance (mutated ciphertext fails GCM authentication tag validation).
-6. Measures simulated Recovery Time Objective (RTO).
+The drill executes an isolated end-to-end recovery sequence on a canonical production slice (Issues #308, #480):
+1. Verifies AES-256-GCM encryption, SHA-256 manifest checksums, wrong-key rejection, and ciphertext/manifest tamper resistance.
+2. Executes point-in-time DB restore in isolation (base snapshot + WAL replay up to target cutoff, excluding post-cutoff mutations).
+3. Restores private storage object inventory (`expense-receipts`) in isolation and verifies AAD-bound decryption, SHA-256 digests, and crypto-erasure tombstones.
+4. Executes isolated outbox recovery (expired-lease reclaim, retry, deduplication against already-delivered events, dead-letter preservation).
+5. Reconciles sampled trips, receipts, hash-chained audits (+ Merkle anchors), and leased reconciliation jobs while measuring RPO and RTO.
 
 ### 9.4 Recovery Objectives (RPO & RTO)
 
