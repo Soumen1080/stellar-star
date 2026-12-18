@@ -3,8 +3,9 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Users, ReceiptText, ChevronRight, Trash2, CheckCheck } from "lucide-react";
+import { Users, ReceiptText, ChevronRight, Trash2, CheckCheck, Edit2 } from "lucide-react";
 import type { Trip } from "@/types/trip";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { cn } from "@/lib/utils";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { WalletAddressBadge } from "@/components/ui/WalletAddressBadge";
@@ -18,6 +19,7 @@ interface TripCardProps {
   expenseCount?: number;
   totalsByAsset?: Record<string, number | string | MoneyType>;
   onDelete: (id: string) => void;
+  onEdit?: (trip: Trip) => void;
   index?: number;
   connectedWalletAddress?: string | null;
 }
@@ -27,10 +29,12 @@ export function TripCard({
   expenseCount = 0,
   totalsByAsset = {},
   onDelete,
+  onEdit,
   index = 0,
   connectedWalletAddress,
 }: TripCardProps) {
   const { formatDate } = useLocale();
+  const demo = useDemoMode();
   const [isDeleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const createdAt = formatDate(trip.createdAt, {
     month: "short",
@@ -39,9 +43,10 @@ export function TripCard({
   });
  
   const isOwner =
-    !!connectedWalletAddress &&
-    !!trip.createdByWallet &&
-    trip.createdByWallet === connectedWalletAddress;
+    demo ||
+    (!!connectedWalletAddress &&
+      !!trip.createdByWallet &&
+      trip.createdByWallet === connectedWalletAddress);
   const canDelete = !!onDelete && isOwner;
   const canShowDeleteHint = !!onDelete && !isOwner;
 
@@ -119,20 +124,35 @@ export function TripCard({
             />
           )}
         </div>
-        {canDelete ? (
-          <button
-            onClick={(e) => {
-              e.preventDefault();
-              setDeleteConfirmOpen(true);
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#CCC] hover:text-red-500 hover:bg-red-50 transition-colors"
-          >
-            <Trash2 size={11} />
-            Delete
-          </button>
-        ) : canShowDeleteHint ? (
-          <span className="text-[10px] text-[#CCC] italic">Only the creator can delete</span>
-        ) : null}
+        <div className="flex items-center gap-1">
+          {onEdit && isOwner && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                onEdit(trip);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#666] hover:text-[#0F0F14] hover:bg-[#F5F5F5] transition-colors"
+            >
+              <Edit2 size={11} />
+              Edit
+            </button>
+          )}
+          {canDelete ? (
+            <button
+              onClick={(e) => {
+                e.preventDefault();
+                setDeleteConfirmOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#CCC] hover:text-red-500 hover:bg-red-50 transition-colors"
+            >
+              <Trash2 size={11} />
+              Delete
+            </button>
+          ) : canShowDeleteHint ? (
+            <span className="text-[10px] text-[#CCC] italic">Only the creator can delete</span>
+          ) : null}
+        </div>
       </div>
 
       <Modal

@@ -11,6 +11,7 @@ import { useWallet } from "@/hooks/useWallet";
 import { useAuth } from "@/context/AuthContext";
 import { ConnectWalletButton } from "@/components/wallet/ConnectWalletButton";
 import { AuthGuard } from "@/components/auth/AuthGuard";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { TripCard } from "@/components/trips/TripCard";
@@ -61,16 +62,19 @@ function EmptyState({ onNew, onCopy }: { onNew: () => void; onCopy: () => void }
 
 export default function TripsPage() {
   const [searchQuery, setSearchQuery] = useState("");
-  const { trips, allTrips, totalTrips, addTrip, deleteTrip, isLoading, isOffline } =
+  const demo = useDemoMode();
+  const { trips, allTrips, totalTrips, addTrip, updateTrip, deleteTrip, isLoading, isOffline } =
     useTripSearch(searchQuery);
   const { expenses } = useExpense();
   const { publicKey } = useWallet();
-  const { contacts } = useContacts();
+  const { contacts } = useContacts(!demo);
   const { user } = useAuth();
   const { success: toastSuccess, error: toastError } = useToast();
   const [showForm, setShowForm] = useState(false);
+  const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
   const [showCopy, setShowCopy] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [archiving, setArchiving] = useState(false);
 
   // Server-side, RLS-scoped, rate-limited and audited (see /api/exports/archive).
@@ -116,6 +120,10 @@ export default function TripsPage() {
       expenseIds: [],
       createdAt: new Date().toISOString(),
       settled: false,
+      startsOn: data.startsOn || undefined,
+      endsOn: data.endsOn || undefined,
+      recurringRules: data.recurringRules,
+      permissions: data.permissions,
     };
     setCreating(true);
     try {
@@ -133,6 +141,28 @@ export default function TripsPage() {
       }
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleUpdate = async (data: TripFormData) => {
+    if (!editingTrip || !updateTrip) return;
+    setUpdating(true);
+    try {
+      await updateTrip(editingTrip.id, {
+        name: data.name,
+        description: data.description || undefined,
+        members: data.members,
+        startsOn: data.startsOn || undefined,
+        endsOn: data.endsOn || undefined,
+        recurringRules: data.recurringRules,
+        permissions: data.permissions,
+      });
+      toastSuccess("Trip updated!", `"${data.name}" has been updated.`);
+      setEditingTrip(null);
+    } catch (err: any) {
+      toastError("Update failed", err?.message || "Could not update trip. Please try again.");
+    } finally {
+      setUpdating(false);
     }
   };
 
@@ -237,6 +267,7 @@ export default function TripsPage() {
                       expenseCount={tripExpenses.length}
                       totalsByAsset={totalsByAsset}
                       onDelete={handleDeleteTrip}
+                      onEdit={updateTrip ? (selected) => setEditingTrip(selected) : undefined}
                       index={i}
                       connectedWalletAddress={publicKey}
                     />
@@ -260,9 +291,41 @@ export default function TripsPage() {
           currentUserPublicKey={publicKey}
           currentUserName={user?.displayName}
           contacts={contacts}
+          submitting={creating}
           onSubmit={handleCreate}
           onCancel={() => setShowForm(false)}
         />
+      </Modal>
+
+      {/* Edit Trip modal */}
+      <Modal
+        open={Boolean(editingTrip)}
+        onClose={() => setEditingTrip(null)}
+        title="Edit Trip"
+        description="Update trip details, members, dates, or preferences."
+        size="lg"
+      >
+        {editingTrip && (
+          <TripForm
+            key={editingTrip.id}
+            initialData={{
+              name: editingTrip.name,
+              description: editingTrip.description ?? "",
+              members: editingTrip.members,
+              startsOn: editingTrip.startsOn,
+              endsOn: editingTrip.endsOn,
+              recurringRules: editingTrip.recurringRules,
+              permissions: editingTrip.permissions,
+            }}
+            currentUserPublicKey={publicKey}
+            currentUserName={user?.displayName}
+            contacts={contacts}
+            submitLabel="Save changes"
+            submitting={updating}
+            onSubmit={handleUpdate}
+            onCancel={() => setEditingTrip(null)}
+          />
+        )}
       </Modal>
 
       {/* Start from a template or a past trip */}

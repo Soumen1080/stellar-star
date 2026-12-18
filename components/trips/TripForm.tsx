@@ -349,7 +349,7 @@ export function TripForm({
           disabled={submitting}
           className="flex-1 py-2.5 rounded-xl bg-[#0F0F14] text-[#2DD4BF] text-sm font-bold hover:bg-[#1A1A22] transition-all disabled:opacity-60"
         >
-          {submitting ? "Creating…" : submitLabel}
+          {submitting ? (submitLabel === "Create Trip" ? "Creating…" : "Saving…") : submitLabel}
         </button>
       </div>
     </form>

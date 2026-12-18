@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/components/ui/Toast";
 import { useTrip } from "@/hooks/useTrip";
 import { useTripTemplates } from "@/hooks/useTripTemplates";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import {
   buildTripDraftFromTemplate,
   buildTripDraftFromTrip,
@@ -57,7 +58,8 @@ export function TripCopyFlow({
   onCancel,
 }: TripCopyFlowProps) {
   const { copyTrip } = useTrip();
-  const { templates, isLoading, error, removeTemplate } = useTripTemplates(true);
+  const demo = useDemoMode();
+  const { templates, isLoading, error, removeTemplate } = useTripTemplates(!demo);
   const { success: toastSuccess, error: toastError } = useToast();
   const [tab, setTab] = useState<"templates" | "trips">("templates");
   const [submitting, setSubmitting] = useState(false);

@@ -15,6 +15,7 @@ import {
   currentChoreAssignee,
 } from "@/types/workspace";
 import { useTrip } from "@/hooks/useTrip";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { useToast } from "@/components/ui/Toast";
 import { useWalletContext } from "@/context/WalletContext";
 import { memberRole } from "@/lib/trip/roles";
@@ -23,6 +24,7 @@ const getCacheKey = (tripId: string, wallet: string = "anonymous") => `stellar_s
 
 export function useWorkspace(trip: Trip) {
   const { updateTrip, appendChoreCompletion } = useTrip();
+  const demo = useDemoMode();
   const { success: toastSuccess, error: toastError } = useToast();
   const { publicKey } = useWalletContext();
 
@@ -31,7 +33,7 @@ export function useWorkspace(trip: Trip) {
       return normalizeWorkspace(trip.workspace);
     }
     // Try localStorage cache
-    if (typeof window !== "undefined") {
+    if (!demo && typeof window !== "undefined") {
       try {
         const cached = publicKey ? localStorage.getItem(getCacheKey(trip.id, publicKey)) : null;
         if (cached) return normalizeWorkspace(JSON.parse(cached));
@@ -49,7 +51,7 @@ export function useWorkspace(trip: Trip) {
       setWorkspace(normalized);
     } else {
       let cachedWorkspace: TravelWorkspace | null = null;
-      if (publicKey) {
+      if (!demo && publicKey) {
         try {
           const cached = localStorage.getItem(getCacheKey(trip.id, publicKey));
           if (cached) cachedWorkspace = normalizeWorkspace(JSON.parse(cached));
@@ -57,7 +59,7 @@ export function useWorkspace(trip: Trip) {
       }
       setWorkspace(cachedWorkspace ?? createEmptyWorkspace());
     }
-  }, [trip.id, trip.workspace, publicKey]);
+  }, [demo, trip.id, trip.workspace, publicKey]);
 
   const saveWorkspace = useCallback(
     async (next: TravelWorkspace) => {
@@ -76,7 +78,7 @@ export function useWorkspace(trip: Trip) {
       }
 
       setWorkspace(withTimestamp);
-      if (typeof window !== "undefined" && publicKey) {
+      if (!demo && typeof window !== "undefined" && publicKey) {
         try {
           localStorage.setItem(getCacheKey(trip.id, publicKey), JSON.stringify(withTimestamp));
         } catch (error) {
@@ -85,7 +87,7 @@ export function useWorkspace(trip: Trip) {
         }
       }
     },
-    [trip.id, updateTrip, publicKey, toastError]
+    [demo, trip.id, updateTrip, publicKey, toastError]
   );
 
   // ─── Itinerary actions ────────────────────────────────────────────────────────

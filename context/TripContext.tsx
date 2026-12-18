@@ -20,7 +20,7 @@ import { useWalletContext } from "./WalletContext";
 import type { TripCopyRequest } from "@/lib/trip/templates";
 import { cancelTripWatcher, cancelAllTripWatchers } from "@/hooks/useContractEvents";
 
-interface TripContextType {
+export interface TripContextType {
   trips: Trip[];
   addTrip: (trip: Trip) => Promise<void>;
   /** Creates a trip from a template or past trip. Safe to retry with the same key. */
@@ -267,6 +267,10 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   );
 
   return <TripContext.Provider value={value}>{children}</TripContext.Provider>;
+}
+
+export function useOptionalTripContext(): TripContextType | null {
+  return useContext(TripContext);
 }
 
 export function useTripContext(): TripContextType {
