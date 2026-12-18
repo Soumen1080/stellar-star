@@ -14,12 +14,13 @@ Reconciliation now runs on a leased work queue in
 | Step | Where | Guarantee |
 | --- | --- | --- |
 | Enqueue | `enqueue_reconciliation_job()`, `enqueueReconciliationJob()` | At most one job per dedupe key (`intent:<id>`, or `tx:<hash>:<expense>:<member>`). The table is range-partitioned by `created_at`, so a global unique index is not possible. The function takes a transaction-scoped advisory lock on the key instead. `SECURITY INVOKER`: a wallet session can enqueue only jobs it is a party to (RLS). No network call. |
-| Claim | `claim_reconciliation_jobs()` | `FOR UPDATE SKIP LOCKED` over the partial index `idx_reconciliation_queue_claimable`. Each claimed job gets a fresh `lease_token`, a `lease_owner` and a `lease_expires_at`. Concurrent workers never receive the same job. |
-| Heartbeat | `heartbeat_reconciliation_job()`, `ReconciliationLease` | The worker extends its lease every 30 s (lease 90 s). It re-confirms the lease before every side effect outside the row (contract write, share and intent updates). |
+| Claim | `claim_reconciliation_jobs()` | `FOR UPDATE SKIP LOCKED` over the partial index `idx_reconciliation_queue_claimable`. Each claimed job gets a fresh `lease_token`, a `lease_owner` and a `lease_expires_at`. Concurrent workers cannot claim the same live job. Staff can restrict claims to jobs involving a specific member or payer wallet. |
+| Heartbeat | `heartbeat_reconciliation_job()`, `ReconciliationLease` | The worker extends its lease every 30 s (lease 90 s). Expired tokens cannot be renewed. The worker rechecks the lease before writing to Soroban. |
 | Transition | `updateReconciliationJobRow(…, lease)` | Fenced on `(id, lease_token)`; also hands the lease back. If the lease was re-claimed, the write matches nothing and `ReconciliationLeaseLostError` is thrown. A stale worker cannot overwrite the new owner's progress. |
+| Settlement | `finish_reconciliation_job()` | A transaction locks the queue row and checks the live token before updating the expense share, linked intent and queue status together. |
 | Failure | `fail_reconciliation_job()` | Counts an attempt and schedules exponential backoff with jitter. At `max_attempts` the job moves to `dead_letter`. Only a stable error code is stored, never error text. |
 | Crash | `claim_reconciliation_jobs()` | An expired lease makes the job claimable again (`lease_recoveries` + 1). After `max_lease_recoveries` (3) expiries the job is dead-lettered as `LEASE_EXPIRED_REPEATEDLY`, so a poison job cannot keep killing workers. |
-| Deadline | `runReconciliationWorker({ deadline })` | A run stops starting jobs at its time budget (45 s, below the route's 60 s `maxDuration`) and releases the claims it has not started. Releasing does not consume an attempt. |
+| Deadline | `runReconciliationWorker({ deadline })` | A run stops starting jobs at 40 s, leaving five seconds of its 45 s budget to finish or release claims and record the run. Releasing a claim does not consume an attempt. |
 | Requeue | `requeue_reconciliation_job()` | Staff only. Returns a dead-lettered job to the state it was dead-lettered from, with its attempts reset. |
 
 Worker RPCs are `SECURITY DEFINER` and executable by `service_role` only.
@@ -31,7 +32,7 @@ Wallet sessions keep `SELECT` and `INSERT` on their own rows but no longer have
 - `GET /api/settlement/reconciliation-worker/cron` is the scheduled worker
   (cron secret). It runs one bounded pass of leased batches.
 - `POST /api/settlement/reconciliation-worker` (cron or staff):
-  - `{ "action": "run" }` (default) runs one bounded, leased pass.
+  - `{ "action": "run" }` (default) runs one bounded, leased pass. An optional `walletAddress` limits both intent sync and job claims to that wallet.
   - `{ "action": "enqueue" }` syncs pending settlement intents into the queue
     and returns `202`. It makes no Horizon or RPC call.
   - `{ "action": "requeue", "jobId": "<uuid>" }` requeues a dead-lettered job

@@ -1908,8 +1908,13 @@ export type Database = {
         Returns: ReconciliationJobRow[];
       };
       claim_reconciliation_jobs: {
-        Args: { p_worker_id: string; p_batch_size?: number; p_lease_seconds?: number };
+        Args: { p_worker_id: string; p_batch_size?: number; p_lease_seconds?: number }
+          | { p_worker_id: string; p_batch_size: number; p_lease_seconds: number; p_wallet_address: string };
         Returns: ReconciliationJobRow[];
+      };
+      finish_reconciliation_job: {
+        Args: { p_id: string; p_lease_token: string; p_ledger: number | null; p_on_chain: boolean };
+        Returns: boolean;
       };
       heartbeat_reconciliation_job: {
         Args: { p_id: string; p_lease_token: string; p_lease_seconds?: number };

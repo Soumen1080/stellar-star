@@ -52,6 +52,7 @@ import {
   ReconciliationLeaseLostError,
   claimReconciliationJobs,
   failReconciliationJob,
+  finishReconciliationJob,
   newReconciliationWorkerId,
   reconciliationDedupeKey,
   reconciliationFailureCode,
@@ -714,6 +715,7 @@ export async function processReconciliationJob(
           });
 
           if (attested.ok && attested.attestation) {
+            await lease?.assertHeld();
             const recorded = await recordPaymentOnChain({
               requestId: job.requestId ?? job.id,
               memberPublicKey: job.memberWallet,
@@ -731,40 +733,35 @@ export async function processReconciliationJob(
           }
         }
       } catch (err) {
+        if (err instanceof ReconciliationLeaseLostError) throw err;
         console.warn("[reconciliationWorker] Contract write warning (non-fatal):", err);
       }
     }
 
-    // The contract step can be slow; confirm the lease again before the
-    // database side effects.
-    await lease?.assertHeld();
-
-    // Atomically mark Supabase share as paid
-    try {
-      await markSharePaidRow(job.expenseId, job.memberId, job.txHash, supabase);
-    } catch (err) {
-      console.warn("[reconciliationWorker] Share paid row update:", err);
-    }
-
-    // Update settlement intent if linked
-    if (job.intentId) {
+    if (lease) {
+      await finishReconciliationJob(supabase, lease, ledger, onChain);
+    } else {
+      // Direct callers without a claim retain the existing write flow.
       try {
-        await markIntentRecorded(job.intentId, ledger ?? undefined, onChain, supabase);
+        await markSharePaidRow(job.expenseId, job.memberId, job.txHash, supabase);
       } catch (err) {
-        console.warn("[reconciliationWorker] Mark intent recorded:", err);
+        console.warn("[reconciliationWorker] Share paid row update:", err);
       }
-    }
-
-    // Advance job to recorded
-    await transition(
-      {
+      if (job.intentId) {
+        try {
+          await markIntentRecorded(job.intentId, ledger ?? undefined, onChain, supabase);
+        } catch (err) {
+          console.warn("[reconciliationWorker] Mark intent recorded:", err);
+        }
+      }
+      await transition({
         status: "recorded",
         ledger,
         recorded_at: now.toISOString(),
         last_attempt_at: now.toISOString(),
         updated_at: now.toISOString(),
-      },
-    );
+      });
+    }
 
     return { status: "recorded", changed: true, message: "Payment successfully reconciled and recorded." };
   }
@@ -987,22 +984,25 @@ export async function runReconciliationWorker(
   const batchSize = Math.min(50, Math.max(1, Math.floor(options?.batchSize ?? 15)));
   const workerId = options?.workerId ?? newReconciliationWorkerId();
   const leaseOptions = { leaseSeconds: options?.leaseSeconds, heartbeatMs: options?.heartbeatMs };
+  const walletAddress = options?.walletAddress?.trim().toUpperCase();
+  const deadline = options?.deadline ?? Infinity;
 
   // 1. Sync pending intents (enqueue only; no network calls)
-  if (options?.syncIntents !== false) {
+  if (clock() < deadline && options?.syncIntents !== false) {
     try {
-      await syncPendingIntentsToQueue(options?.walletAddress, supabase);
+      await syncPendingIntentsToQueue(walletAddress, supabase);
     } catch (err) {
       reportError("reconciliation.sync-intents-failed", err, { workerId }, "warning");
     }
   }
 
   // 2. Claim due jobs under a lease
-  const claims = await claimReconciliationJobs(supabase, {
+  const claims = clock() < deadline ? await claimReconciliationJobs(supabase, {
     workerId,
     batchSize,
+    walletAddress,
     leaseSeconds: options?.leaseSeconds,
-  });
+  }) : [];
 
   let processed = 0;
   let recorded = 0;
@@ -1017,7 +1017,7 @@ export async function runReconciliationWorker(
   for (let index = 0; index < claims.length; index++) {
     const { row, leaseToken } = claims[index];
 
-    if (options?.deadline !== undefined && clock() >= options.deadline) {
+    if (clock() >= deadline) {
       // Out of time: hand the rest back now rather than let their leases lapse.
       for (const leftover of claims.slice(index)) {
         const ok = await releaseReconciliationJob(supabase, leftover.row.id, leftover.leaseToken).catch(() => false);

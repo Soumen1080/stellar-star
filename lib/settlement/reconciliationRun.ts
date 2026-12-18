@@ -31,6 +31,7 @@ export const RECONCILIATION_DEFAULT_BATCH_SIZE = 15;
 export const RECONCILIATION_MAX_BATCH_SIZE = 50;
 export const RECONCILIATION_MAX_BATCHES = 8;
 export const RECONCILIATION_RUN_TIME_BUDGET_MS = 45_000;
+const FINISH_RESERVE_MS = 5_000;
 const MAX_ERRORED_JOB_IDS = 20;
 const MEMORY_HISTORY = 50;
 
@@ -111,6 +112,9 @@ export async function executeReconciliationRun(options: ExecuteRunOptions): Prom
   const walletFilter = options.walletAddress?.trim() || null;
 
   const started = clock();
+  // Leave part of the run budget for an in-flight transition, releasing
+  // unused claims and persisting run evidence.
+  const deadline = started + budget - Math.min(FINISH_RESERVE_MS, Math.floor(budget / 2));
   const workerId = newReconciliationWorkerId();
   console.info(`[reconciliation:run] ${JSON.stringify({
     event: "run-started", requestId: options.requestId, workerId, trigger: options.trigger,
@@ -123,13 +127,13 @@ export async function executeReconciliationRun(options: ExecuteRunOptions): Prom
   let failureCode: string | null = null;
 
   try {
-    while (batches < maxBatches) {
+    while (batches < maxBatches && clock() < deadline) {
       const result = await worker(
         {
           batchSize,
           walletAddress: walletFilter ?? undefined,
           workerId,
-          deadline: started + budget,
+          deadline,
           clock,
         },
         options.client as never,
@@ -145,7 +149,6 @@ export async function executeReconciliationRun(options: ExecuteRunOptions): Prom
       errors.push(...result.errors);
       // A short claim means no more jobs are due right now.
       if ((result.claimed ?? result.processed) < batchSize) break;
-      if (clock() - started >= budget) break;
     }
   } catch (err) {
     failureCode = "RECONCILIATION_RUN_FAILED";

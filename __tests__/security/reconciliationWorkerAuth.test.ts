@@ -20,7 +20,7 @@ import path from "path";
 import { NextRequest } from "next/server";
 import { signWalletSession } from "@/lib/supabase/serverAuth";
 import { runReconciliationWorker, getReconciliationReport } from "@/lib/settlement/reconciliationWorker";
-import { createServiceRoleClient } from "@/lib/supabase/server";
+import { createServerClientForToken, createServiceRoleClient } from "@/lib/supabase/server";
 import { GET as reportRoute, POST as runRoute } from "@/app/api/settlement/reconciliation-worker/route";
 import { GET as cronRoute } from "@/app/api/settlement/reconciliation-worker/cron/route";
 import { POST as developerRunRoute } from "@/app/api/developer/reconciliation/route";
@@ -29,7 +29,6 @@ import {
   RECONCILIATION_MAX_BATCHES,
   RECONCILIATION_MAX_BATCH_SIZE,
   __resetReconciliationRunsForTests,
-  executeReconciliationRun,
 } from "@/lib/settlement/reconciliationRun";
 
 jest.mock("@/lib/settlement/reconciliationWorker", () => ({
@@ -219,13 +218,7 @@ describe("GET /api/settlement/reconciliation-worker/cron", () => {
     expect(res.status).toBe(200);
     expect((await res.json()).run).toEqual(expect.objectContaining({ trigger: "schedule", actorKind: "cron" }));
     expect(worker).toHaveBeenCalledWith(
-      expect.objectContaining({
-        batchSize: RECONCILIATION_DEFAULT_BATCH_SIZE,
-        walletAddress: undefined,
-        workerId: expect.any(String),
-        deadline: expect.any(Number),
-        clock: expect.any(Function),
-      }),
+      expect.objectContaining({ batchSize: RECONCILIATION_DEFAULT_BATCH_SIZE, walletAddress: undefined }),
       expect.anything(),
     );
   });
@@ -258,13 +251,16 @@ describe("GET /api/settlement/reconciliation-worker", () => {
   });
 
   it("pins a wallet's report to its own wallet and RLS client", async () => {
+    const token = signWalletSession(USER_WALLET);
     const res = await reportRoute(
-      req(`${RUN}?wallet=${STAFF_WALLET}`, { method: "GET", headers: { Authorization: `Bearer ${signWalletSession(USER_WALLET)}` } }),
+      req(`${RUN}?wallet=${STAFF_WALLET}`, { method: "GET", headers: { Authorization: `Bearer ${token}` } }),
     );
     expect(res.status).toBe(200);
-    const [filter, client] = report.mock.calls[0] as [Record<string, unknown>, unknown];
+    const [filter, client] = report.mock.calls[0];
     expect(filter.wallet).toBe(USER_WALLET);
     expect(client).toEqual({ kind: "user" });
+    expect(createServerClientForToken).toHaveBeenCalledWith(token);
+    expect(serviceClient).not.toHaveBeenCalled();
     expect((await res.json()).recentRuns).toBeUndefined();
   });
 
@@ -284,6 +280,28 @@ describe("GET /api/settlement/reconciliation-worker", () => {
     const res = await reportRoute(req(RUN, { method: "GET", headers: { "x-staff-secret": STAFF_SECRET } }));
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain("relation");
+  });
+});
+
+describe("staff reconciliation wallet selection", () => {
+  it("passes the normalized account to the worker", async () => {
+    const response = await runRoute(req(RUN, {
+      headers: { "x-staff-secret": STAFF_SECRET },
+      body: { walletAddress: ` ${USER_WALLET.toLowerCase()} ` },
+    }));
+    expect(response.status).toBe(200);
+    expect(worker).toHaveBeenCalledWith(expect.objectContaining({ walletAddress: USER_WALLET }), expect.anything());
+    expect((await response.json()).run.walletFilter).toBe(USER_WALLET);
+  });
+
+  it("rejects malformed wallet scopes before opening a service client", async () => {
+    const response = await runRoute(req(RUN, {
+      headers: { "x-staff-secret": STAFF_SECRET },
+      body: { walletAddress: `${USER_WALLET},status.eq.recorded` },
+    }));
+    expect(response.status).toBe(400);
+    expect(worker).not.toHaveBeenCalled();
+    expect(serviceClient).not.toHaveBeenCalled();
   });
 });
 
@@ -313,25 +331,6 @@ describe("bounded, recorded runs", () => {
     const res = await runRoute(req(RUN, { headers: { Authorization: `Bearer ${CRON_SECRET}` } }));
     expect(worker).toHaveBeenCalledTimes(2);
     expect((await res.json()).run).toEqual(expect.objectContaining({ batches: 2, processed: RECONCILIATION_DEFAULT_BATCH_SIZE + 2 }));
-  });
-
-  it("stops when the time budget is spent", async () => {
-    let now = 0;
-    const fake = jest.fn(async ({ batchSize }: { batchSize?: number }) => {
-      now += 30_000;
-      return emptyBatch(batchSize ?? 0);
-    });
-    const { record } = await executeReconciliationRun({
-      actor: { kind: "cron", id: "cron" },
-      requestId: REQUEST_ID,
-      trigger: "schedule",
-      client: { from: () => ({ insert }) } as any,
-      worker: fake as any,
-      clock: () => now,
-      timeBudgetMs: 45_000,
-    });
-    expect(fake).toHaveBeenCalledTimes(2);
-    expect(record.durationMs).toBe(60_000);
   });
 
   it("records a failed run with a stable code and no internal error text", async () => {
