@@ -15,6 +15,7 @@ import {
 import { fetchAttestationsForDebts } from "@/lib/settlement/settleOnChain";
 import { signXDR } from "@/lib/freighter";
 import { useWallet } from "@/hooks/useWallet";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { useLocale } from "@/context/LocaleContext";
 import { formatMoney } from "@/lib/money/format";
 import { useExpense } from "@/hooks/useExpense";
@@ -93,6 +94,7 @@ export interface PayNetPathParams {
 }
 
 export function useNetPayment({ tripId }: UseNetPaymentOpts) {
+  const demo = useDemoMode();
   const { publicKey, refreshBalance, network } = useWallet();
   const { markSharePaid } = useExpense();
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
@@ -160,12 +162,12 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
   }, [publicKey, tripId]);
 
   useEffect(() => {
-    if (!publicKey) return;
+    if (demo || !publicKey) return;
     reconcilePendingIntentsForWallet(publicKey).catch(() => {});
-  }, [publicKey]);
+  }, [demo, publicKey]);
 
   const loadPoolBalance = useCallback(async () => {
-    if (!publicKey) {
+    if (demo || !publicKey) {
       setPoolBalance(null);
       return;
     }
@@ -176,7 +178,7 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
       console.error("Failed to load pool balance:", err);
       setPoolBalance(null);
     }
-  }, [publicKey]);
+  }, [demo, publicKey]);
 
   useEffect(() => {
     loadPoolBalance();
@@ -184,6 +186,14 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
 
   const depositPool = useCallback(
     async (amountXlm: string) => {
+      if (demo) {
+        setPaymentState({
+          status: "blocked",
+          message: "Pool deposits are unavailable in demo mode. Exit demo mode to continue.",
+        });
+        toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to deposit into the pool.");
+        return false;
+      }
       if (!publicKey) {
         toastError("Wallet not connected", "Please connect your Freighter wallet first.");
         return false;
@@ -210,7 +220,7 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
         setDepositLoading(false);
       }
     },
-    [publicKey, loadPoolBalance, toastError, toastSuccess, locale],
+    [demo, publicKey, loadPoolBalance, toastError, toastSuccess, locale],
   );
 
   const reset = useCallback((payerPublicKey: string) => {
@@ -327,6 +337,15 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
 
   const payNetSettlement = useCallback(
     async ({ debts, totalAmount, asset, payerWalletAddress, tripName, memoText: memoOverride }: PayNetParams) => {
+      if (demo) {
+        setPaymentState({
+          status: "blocked",
+          message: "Demo mode is active. Exit demo mode to sign payments with your wallet.",
+        });
+        toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to settle.");
+        return;
+      }
+
       const requestId = createRequestId();
 
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -619,6 +638,7 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
     }
     },
     [
+      demo,
       publicKey,
       tripId,
       markSharePaid,
@@ -635,6 +655,15 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
 
   const payNetPathSettlement = useCallback(
     async ({ debts, tripName, payerWalletAddress, path, memoText: memoOverride }: PayNetPathParams) => {
+      if (demo) {
+        setPaymentState({
+          status: "blocked",
+          message: "Demo mode is active. Exit demo mode to sign payments with your wallet.",
+        });
+        toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to settle.");
+        return;
+      }
+
       const requestId = createRequestId();
 
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -798,6 +827,7 @@ export function useNetPayment({ tripId }: UseNetPaymentOpts) {
       }
     },
     [
+      demo,
       publicKey,
       tripId,
       markSharePaid,

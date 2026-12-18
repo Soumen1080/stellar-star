@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import { Camera, FileText, Paperclip, ShieldAlert, Trash2 } from "lucide-react";
+import { useDemoMode, DemoBoundaryNotice } from "@/components/auth/DevelopmentDemo";
 import {
   freshReceiptLink,
   listExpenseReceipts,
@@ -33,6 +34,7 @@ function describeError(err: unknown): string {
  * nothing is fetched for expenses nobody opens.
  */
 export function ExpenseReceipts({ expenseId, canUpload, currentUserPublicKey }: ExpenseReceiptsProps) {
+  const demo = useDemoMode();
   const id = useId();
   const [receipts, setReceipts] = useState<ExpenseReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +45,12 @@ export function ExpenseReceipts({ expenseId, canUpload, currentUserPublicKey }: 
   const links = useRef(new Map<string, ReceiptLink>());
 
   const refresh = useCallback(async () => {
+    if (demo) {
+      setReceipts([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     try {
       setReceipts(await listExpenseReceipts(expenseId));
       setError(null);
@@ -51,7 +59,7 @@ export function ExpenseReceipts({ expenseId, canUpload, currentUserPublicKey }: 
     } finally {
       setLoading(false);
     }
-  }, [expenseId]);
+  }, [demo, expenseId]);
 
   useEffect(() => {
     void refresh();
@@ -60,7 +68,7 @@ export function ExpenseReceipts({ expenseId, canUpload, currentUserPublicKey }: 
   const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (demo || !file) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -120,7 +128,31 @@ export function ExpenseReceipts({ expenseId, canUpload, currentUserPublicKey }: 
         <Paperclip aria-hidden="true" size={12} /> Receipts
       </h3>
 
-      {loading ? (
+      {demo ? (
+        <div className="space-y-2">
+          <DemoBoundaryNotice action="Private receipt uploads" />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled
+              aria-label="Take a photo of the receipt (unavailable in demo mode)"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F0F14] px-3 py-1.5 text-xs font-bold text-[#2DD4BF] opacity-40 cursor-not-allowed"
+            >
+              <Camera aria-hidden="true" size={12} />
+              Take photo
+            </button>
+            <button
+              type="button"
+              disabled
+              aria-label="Choose a receipt file (unavailable in demo mode)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E5] px-3 py-1.5 text-xs font-semibold text-[#0F0F14] opacity-40 cursor-not-allowed"
+            >
+              <Paperclip aria-hidden="true" size={12} />
+              Choose file
+            </button>
+          </div>
+        </div>
+      ) : loading ? (
         <p className="text-xs text-[#AAA]">Loading receipts…</p>
       ) : receipts.length === 0 ? (
         <p className="text-xs text-[#AAA]">No receipts attached.</p>
@@ -178,7 +210,7 @@ export function ExpenseReceipts({ expenseId, canUpload, currentUserPublicKey }: 
         </ul>
       )}
 
-      {canUpload && (
+      {!demo && canUpload && (
         <div className="mt-2 space-y-2">
           <label htmlFor={`${id}-caption`} className="sr-only">Receipt caption (optional)</label>
           <input

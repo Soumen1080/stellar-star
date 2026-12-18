@@ -13,6 +13,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { useWallet } from "@/hooks/useWallet";
+import { useDemoMode, useDemoExit } from "@/components/auth/DevelopmentDemo";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatAddress, formatXLM } from "@/lib/utils";
 import { STELLAR_EXPLORER, networkLabel } from "@/lib/utils/constants";
@@ -50,6 +51,8 @@ interface WalletDropdownProps {
   balance: string | null;
   network: string | null;
   isLoadingBalance: boolean;
+  demo?: boolean;
+  onExitDemo?: (() => void) | null;
   onRefreshBalance: () => void;
   onDisconnect: () => void;
   onClose: () => void;
@@ -61,6 +64,8 @@ function WalletDropdown({
   balance,
   network,
   isLoadingBalance,
+  demo = false,
+  onExitDemo,
   onRefreshBalance,
   onDisconnect,
   onClose,
@@ -91,10 +96,15 @@ function WalletDropdown({
       <div className="px-4 py-3 bg-[#F6F6F6] border-b border-[#E5E5E5]">
         <div className="flex items-center justify-between mb-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#AAA]">
-            Connected Wallet
+            {demo ? "Wallet Paused (Demo)" : "Connected Wallet"}
           </p>
           <NetworkBadge network={network} />
         </div>
+        {demo && (
+          <p className="mb-2 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-[11px] text-teal-950">
+            Demo mode is active. Wallet signing and live actions are unavailable until you exit.
+          </p>
+        )}
 
         {/* Address row */}
         <div className="flex items-center gap-2">
@@ -141,7 +151,7 @@ function WalletDropdown({
           </div>
           <button
             onClick={onRefreshBalance}
-            disabled={isLoadingBalance}
+            disabled={demo || isLoadingBalance}
             className="flex items-center justify-center min-w-11 min-h-11 rounded-xl hover:bg-[#F0F0F0] transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
             aria-label="Refresh wallet balance"
           >
@@ -157,13 +167,26 @@ function WalletDropdown({
       </div>
 
       {/* Actions */}
-      <div className="p-2">
+      <div className="p-2 space-y-1">
+        {demo && onExitDemo && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onExitDemo();
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-teal-900 bg-teal-50 border border-teal-200 rounded-xl hover:bg-teal-100 transition-colors"
+          >
+            Exit demo to use real wallet
+          </button>
+        )}
         <button
           onClick={() => {
             onDisconnect();
             onClose();
           }}
-          className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-red-500 rounded-xl hover:bg-red-50 transition-colors"
+          disabled={demo}
+          className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-red-500 rounded-xl hover:bg-red-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <LogOut size={15} />
           Disconnect Wallet
@@ -199,6 +222,8 @@ export function ConnectWalletButton({
     clearError,
   } = useWallet();
 
+  const demo = useDemoMode();
+  const exitDemo = useDemoExit();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -235,7 +260,7 @@ export function ConnectWalletButton({
           <div className="flex items-center gap-2 px-3 py-2 bg-[#F6F6F6] rounded-xl border border-[#E5E5E5]">
             <div className="w-2 h-2 rounded-full bg-[#2DD4BF] animate-pulse" />
             <span className="text-sm font-mono font-medium text-[#0F0F14] flex-1 truncate">
-              {formatAddress(publicKey, 6)}
+              {demo ? `Demo · ${formatAddress(publicKey, 6)}` : formatAddress(publicKey, 6)}
             </span>
             {balance && (
               <span className="text-xs font-semibold text-[#134E4A]">
@@ -243,13 +268,28 @@ export function ConnectWalletButton({
               </span>
             )}
           </div>
-          <button
-            onClick={disconnect}
-            className="w-full px-3 py-2 text-sm font-medium text-red-500 rounded-xl border border-red-100 hover:bg-red-50 transition-colors text-left flex items-center gap-2"
-          >
-            <LogOut size={14} />
-            Disconnect
-          </button>
+          {demo ? (
+            <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs text-teal-950">
+              <p className="mb-1.5">Wallet signing is paused while demo mode is active.</p>
+              {exitDemo && (
+                <button
+                  type="button"
+                  onClick={exitDemo}
+                  className="font-bold text-teal-900 underline"
+                >
+                  Exit demo
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              onClick={disconnect}
+              className="w-full px-3 py-2 text-sm font-medium text-red-500 rounded-xl border border-red-100 hover:bg-red-50 transition-colors text-left flex items-center gap-2"
+            >
+              <LogOut size={14} />
+              Disconnect
+            </button>
+          )}
         </div>
       );
     }
@@ -259,7 +299,11 @@ export function ConnectWalletButton({
         <button
           ref={triggerRef}
           onClick={() => setDropdownOpen((prev) => !prev)}
-          aria-label={`Connected wallet ${formatAddress(publicKey, 5)}${dropdownOpen ? ", close wallet menu" : ", open wallet menu"}`}
+          aria-label={
+            demo
+              ? `Demo mode wallet paused ${formatAddress(publicKey, 5)}${dropdownOpen ? ", close wallet menu" : ", open wallet menu"}`
+              : `Connected wallet ${formatAddress(publicKey, 5)}${dropdownOpen ? ", close wallet menu" : ", open wallet menu"}`
+          }
           aria-expanded={dropdownOpen}
           aria-controls={dropdownOpen ? "connected-wallet-menu" : undefined}
           className={cn(
@@ -274,7 +318,9 @@ export function ConnectWalletButton({
 
           {/* Address */}
           <div className="hidden sm:block text-left">
-            <p className="text-[11px] text-[#AAA] leading-none mb-0.5">Connected</p>
+            <p className="text-[11px] text-[#AAA] leading-none mb-0.5">
+              {demo ? "Demo · Paused" : "Connected"}
+            </p>
             <p className="text-xs font-mono font-semibold text-[#0F0F14] leading-none">
               {formatAddress(publicKey, 5)}
             </p>
@@ -309,12 +355,80 @@ export function ConnectWalletButton({
               balance={balance}
               network={network}
               isLoadingBalance={isLoadingBalance}
+              demo={demo}
+              onExitDemo={exitDemo}
               onRefreshBalance={refreshBalance}
               onDisconnect={disconnect}
               onClose={() => setDropdownOpen(false)}
             />
           )}
         </AnimatePresence>
+      </div>
+    );
+  }
+
+  if (demo) {
+    if (compact) {
+      return (
+        <div className={cn("rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs text-teal-950", className)}>
+          <p className="font-semibold">Demo mode active</p>
+          <p className="mt-0.5 text-[11px] text-teal-900">
+            Wallet connection requires a real account.
+          </p>
+          {exitDemo && (
+            <button
+              type="button"
+              onClick={exitDemo}
+              className="mt-1.5 font-bold text-teal-900 underline"
+            >
+              Exit demo
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div ref={ref} className={cn("relative", className)}>
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => setDropdownOpen((prev) => !prev)}
+          aria-expanded={dropdownOpen}
+          aria-label="Demo mode wallet status"
+          className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl border border-teal-300 bg-teal-50 text-xs sm:text-sm font-semibold text-teal-950 hover:bg-teal-100 transition-colors"
+        >
+          <Wallet size={14} />
+          <span>Demo mode</span>
+          <ChevronDown
+            size={13}
+            className={cn("transition-transform duration-200", dropdownOpen && "rotate-180")}
+          />
+        </button>
+        {dropdownOpen && (
+          <div
+            role="region"
+            aria-label="Demo mode wallet notice"
+            className="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-teal-200 bg-white p-3.5 text-xs text-[#0F0F14] shadow-lg z-[100]"
+          >
+            <p className="font-bold text-teal-950">Wallet connection disabled in demo</p>
+            <p className="mt-1 text-[#555]">
+              Exit demo mode to connect a Stellar wallet and sign real transactions.
+            </p>
+            {exitDemo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDropdownOpen(false);
+                  exitDemo();
+                }}
+                className="mt-2.5 w-full rounded-xl bg-teal-950 px-3 py-2 font-bold text-white hover:bg-teal-900"
+              >
+                Exit demo
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }

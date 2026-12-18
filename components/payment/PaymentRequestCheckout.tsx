@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, ShieldCheck } from "lucide-react";
 import { useExpense } from "@/hooks/useExpense";
+import { useDemoMode, DemoBoundaryNotice } from "@/components/auth/DevelopmentDemo";
 import { useTrip } from "@/hooks/useTrip";
 import { useWallet } from "@/hooks/useWallet";
 import { usePayment } from "@/hooks/usePayment";
@@ -45,6 +46,7 @@ function liveItemStates(request: PaymentRequest, expenses: Expense[]): Map<strin
  * re-run against live data immediately before the wallet is asked to sign.
  */
 export function PaymentRequestCheckout({ encoded }: { encoded: string }) {
+  const demo = useDemoMode();
   const { publicKey, network } = useWallet();
   const { expenses, isLoading } = useExpense();
   const { trips } = useTrip();
@@ -86,6 +88,10 @@ export function PaymentRequestCheckout({ encoded }: { encoded: string }) {
   const paid = active.isSuccess || active.paymentState.status === "partial_success";
 
   const pay = async () => {
+    if (demo) {
+      toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to pay.");
+      return;
+    }
     // Re-check at the last moment: the request may have expired, or been paid
     // from another device, while this page was open.
     const latest = checkPaymentRequest(request, {
@@ -144,6 +150,8 @@ export function PaymentRequestCheckout({ encoded }: { encoded: string }) {
         Review payment request
       </h1>
 
+      <DemoBoundaryNotice action="On-chain payment checkout" />
+
       <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1.5 text-sm" aria-label="Payment request preview">
         {preview.lines.map((line) => (
           <div key={line.label} className="contents">
@@ -174,7 +182,7 @@ export function PaymentRequestCheckout({ encoded }: { encoded: string }) {
         <button
           type="button"
           onClick={pay}
-          disabled={!check.ok || !publicKey || active.isLoading}
+          disabled={demo || !check.ok || !publicKey || active.isLoading}
           className="w-full rounded-xl bg-[#0F0F14] px-4 py-2.5 text-sm font-bold text-[#2DD4BF] disabled:opacity-40"
         >
           {active.isLoading ? "Waiting for wallet…" : `Pay ${request.amount} with my wallet`}

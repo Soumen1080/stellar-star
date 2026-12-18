@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRightLeft, Ban, ChevronRight, Edit2, ReceiptText, Trash2 } from "lucide-react";
-import { useDemoMode } from "@/components/auth/DevelopmentDemo";
+import { useDemoMode, DemoBoundaryNotice } from "@/components/auth/DevelopmentDemo";
 import { PaymentStatus } from "@/components/payment/PaymentStatus";
 import { SplitCalculator } from "@/components/expenses/SplitCalculator";
 import { ExpenseReceipts } from "@/components/expenses/ExpenseReceipts";
@@ -106,7 +106,7 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
   // Readiness callback placeholder
 
   const handlePay = async (share: SplitShare, amount?: string) => {
-    if (expense.voided) return;
+    if (demo || expense.voided) return;
     setPayingShareId(share.memberId);
     // Pay against the stored share, not the display-adjusted copy the
     // calculator renders, so the remaining balance is computed exactly.
@@ -245,6 +245,12 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
               className="overflow-hidden"
             >
               <div className="px-4 pt-3 pb-4 border-t border-[#F5F5F5]">
+                {demo && (
+                  <DemoBoundaryNotice
+                    action="On-chain payments, pool deposits, and private receipt uploads"
+                    className="mb-3"
+                  />
+                )}
                 {expense.voided && (
                   <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                     <div className="flex items-center gap-1.5 font-bold mb-1">
@@ -291,15 +297,15 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
                   payerWalletAddress={payer?.walletAddress}
                   totalAmount={expense.totalAmount}
                   expenseTitle={expense.title}
-                  onPay={handlePay}
-                  disablePay={expense.voided}
+                  onPay={demo ? undefined : handlePay}
+                  disablePay={demo || expense.voided}
                   payingShareId={payingShareId ?? undefined}
                   connectedWalletAddress={currentUserPublicKey}
                   poolBalance={poolBalance}
                   depositLoading={depositLoading}
-                  onDepositPool={depositPool}
+                  onDepositPool={demo ? undefined : depositPool}
                   paymentRequest={
-                    tripId && !expense.voided
+                    !demo && tripId && !expense.voided
                       ? { tripId, expenseId: expense.id, asset: settlementAssetOf(expense) }
                       : undefined
                   }

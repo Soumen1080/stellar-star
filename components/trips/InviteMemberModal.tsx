@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Check, Link, Loader2, QrCode } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
+import { useDemoMode, DemoBoundaryNotice } from "@/components/auth/DevelopmentDemo";
 import { useToast } from "@/components/ui/Toast";
 import { useSession } from "@/lib/supabase/useSession";
 import { QRCodeSVG } from "qrcode.react";
@@ -20,6 +21,7 @@ interface InviteMemberModalProps {
 }
 
 export function InviteMemberModal({ trip, isOpen, onClose }: InviteMemberModalProps) {
+  const demo = useDemoMode();
   const { sessionToken } = useSession();
   const { success: toastSuccess, error: toastError } = useToast();
 
@@ -74,6 +76,10 @@ export function InviteMemberModal({ trip, isOpen, onClose }: InviteMemberModalPr
   const generateKey = useRef(createIdempotencyKeyHolder());
 
   const handleGenerate = async () => {
+    if (demo) {
+      toastError("Unavailable in demo mode", "Exit demo mode and sign in with your wallet to create invite links.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/invitations/create", {
@@ -122,6 +128,7 @@ export function InviteMemberModal({ trip, isOpen, onClose }: InviteMemberModalPr
   return (
     <Modal open={isOpen} onClose={onClose} title="Invite to Trip" size="md">
       <div className="space-y-4">
+        <DemoBoundaryNotice action="Trip invitation links" />
         <div>
           <label
             htmlFor="invite-member-slot"
@@ -153,7 +160,7 @@ export function InviteMemberModal({ trip, isOpen, onClose }: InviteMemberModalPr
         {!generatedUrl ? (
           <button
             onClick={handleGenerate}
-            disabled={loading}
+            disabled={demo || loading}
             className="w-full py-2.5 px-4 rounded-xl bg-[#0F0F14] text-[#2DD4BF] text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#1A1A22] disabled:opacity-50 transition-colors"
           >
             {loading ? (
