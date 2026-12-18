@@ -132,9 +132,9 @@ export function TripForm({
     const draftErrors = validateTripDraft({
       name,
       description,
-      members,
-      startsOn,
-      endsOn,
+      members: namedMembers,
+      startsOn: startsOn.trim() || undefined,
+      endsOn: endsOn.trim() || undefined,
       recurringRules,
       permissions,
     });
@@ -158,20 +158,31 @@ export function TripForm({
         walletAddress: m.walletAddress?.trim() ? m.walletAddress.trim().toUpperCase() : undefined,
       }));
 
+    const cleanStartsOn = startsOn.trim() || undefined;
+    const cleanEndsOn = endsOn.trim() || undefined;
+    const validMemberIds = new Set(cleanMembers.map((m) => m.id));
+    const cleanRules = normalizeRecurringRules(recurringRules).map((rule) => ({
+      ...rule,
+      paidByMemberId:
+        rule.paidByMemberId && validMemberIds.has(rule.paidByMemberId)
+          ? rule.paidByMemberId
+          : undefined,
+    }));
+
     trackAnalyticsEvent("trip_created", {
       member_count: cleanMembers.length,
-      has_dates: Boolean(startsOn || endsOn),
-      has_recurring_rules: recurringRules.length > 0,
+      has_dates: Boolean(cleanStartsOn || cleanEndsOn),
+      has_recurring_rules: cleanRules.length > 0,
     });
 
     onSubmit({
       name: name.trim(),
       description: description.trim(),
       members: cleanMembers,
-      startsOn: startsOn || undefined,
-      endsOn: endsOn || undefined,
-      recurringRules: normalizeRecurringRules(recurringRules),
-      permissions,
+      startsOn: cleanStartsOn,
+      endsOn: cleanEndsOn,
+      recurringRules: cleanRules,
+      permissions: normalizePermissions(permissions),
     });
   };
 

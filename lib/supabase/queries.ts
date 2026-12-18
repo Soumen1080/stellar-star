@@ -293,6 +293,14 @@ export function rowToExpense(row: ExpenseRow): Expense {
   };
 }
 
+function normalizeCalendarDate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  return match ? match[1] : trimmed;
+}
+
 /**
  * Realtime payloads and rows from a database that has not run migration 0008
  * yet can lack the structure columns, so every one of them is read defensively.
@@ -302,13 +310,13 @@ export function rowToTrip(row: TripRow): Trip {
     id: row.id,
     name: row.name,
     description: row.description ?? undefined,
-    members: (row.members ?? []) as unknown as Member[],
-    expenseIds: row.expense_ids ?? [],
+    members: Array.isArray(row.members) ? (row.members as unknown as Member[]) : [],
+    expenseIds: Array.isArray(row.expense_ids) ? row.expense_ids : [],
     createdAt: row.created_at,
-    settled: row.settled,
+    settled: Boolean(row.settled),
     createdByWallet: row.created_by_wallet,
-    startsOn: row.starts_on ?? undefined,
-    endsOn: row.ends_on ?? undefined,
+    startsOn: normalizeCalendarDate(row.starts_on),
+    endsOn: normalizeCalendarDate(row.ends_on),
     recurringRules: normalizeRecurringRules(row.recurring_rules),
     permissions: normalizePermissions(row.permissions),
     sourceTemplateId: row.source_template_id ?? undefined,
@@ -547,14 +555,14 @@ export function tripToInsert(trip: Trip, creatorWallet: string): TripInsert {
   return {
     id: trip.id,
     name: trip.name,
-    description: trip.description ?? null,
+    description: trip.description?.trim() ? trip.description.trim() : null,
     members: trip.members as unknown as TripInsert["members"],
     expense_ids: trip.expenseIds ?? [],
     settled: trip.settled,
     created_by_wallet: creatorWallet,
     created_at: trip.createdAt,
-    starts_on: trip.startsOn ?? null,
-    ends_on: trip.endsOn ?? null,
+    starts_on: normalizeCalendarDate(trip.startsOn) ?? null,
+    ends_on: normalizeCalendarDate(trip.endsOn) ?? null,
     recurring_rules: normalizeRecurringRules(trip.recurringRules) as unknown as Json,
     permissions: normalizePermissions(trip.permissions) as unknown as Json,
     workspace: (trip.workspace ? normalizeWorkspace(trip.workspace) : null) as unknown as Json,
@@ -565,14 +573,16 @@ export function tripToInsert(trip: Trip, creatorWallet: string): TripInsert {
 export function tripToUpdate(updates: Partial<Trip>): TripUpdate {
   const patch: TripUpdate = {};
   if (updates.name !== undefined) patch.name = updates.name;
-  if (updates.description !== undefined) patch.description = updates.description ?? null;
+  if ("description" in updates) {
+    patch.description = updates.description?.trim() ? updates.description.trim() : null;
+  }
   if (updates.members !== undefined) {
     patch.members = updates.members as unknown as TripUpdate["members"];
   }
   if (updates.expenseIds !== undefined) patch.expense_ids = updates.expenseIds;
   if (updates.settled !== undefined) patch.settled = updates.settled;
-  if (updates.startsOn !== undefined) patch.starts_on = updates.startsOn || null;
-  if (updates.endsOn !== undefined) patch.ends_on = updates.endsOn || null;
+  if ("startsOn" in updates) patch.starts_on = normalizeCalendarDate(updates.startsOn) ?? null;
+  if ("endsOn" in updates) patch.ends_on = normalizeCalendarDate(updates.endsOn) ?? null;
   if (updates.recurringRules !== undefined) {
     patch.recurring_rules = normalizeRecurringRules(updates.recurringRules) as unknown as Json;
   }
