@@ -2,6 +2,7 @@ import { timingSafeEqual } from "crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 import { purgeIdempotencyRecords } from "@/lib/idempotency/cleanup";
+import { getOrCreateRequestId, REQUEST_ID_HEADER } from "@/lib/observability/requestId";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,13 +24,23 @@ async function sweep(request: NextRequest) {
   if (!authorized(request)) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
+  const requestId = getOrCreateRequestId(request.headers.get(REQUEST_ID_HEADER));
+  const headers = { "Cache-Control": "no-store", [REQUEST_ID_HEADER]: requestId };
+  console.info(`[idempotency:cleanup] ${JSON.stringify({ event: "run-started", requestId })}`);
   try {
-    const data = await purgeIdempotencyRecords(createServiceRoleClient());
-    return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
+    const client = createServiceRoleClient();
+    if (!client) {
+      console.warn(`[idempotency:cleanup] ${JSON.stringify({ event: "run-failed", requestId, code: "SERVICE_UNCONFIGURED" })}`);
+      return NextResponse.json({ error: "The retention sweep is unavailable." }, { status: 503, headers });
+    }
+    const data = await purgeIdempotencyRecords(client);
+    console.info(`[idempotency:cleanup] ${JSON.stringify({ event: "run-succeeded", requestId, ...data })}`);
+    return NextResponse.json({ data }, { headers });
   } catch {
+    console.error(`[idempotency:cleanup] ${JSON.stringify({ event: "run-failed", requestId, code: "PURGE_FAILED" })}`);
     return NextResponse.json(
       { error: "The idempotency retention sweep failed. It will run again on schedule." },
-      { status: 500, headers: { "Cache-Control": "no-store" } },
+      { status: 500, headers },
     );
   }
 }

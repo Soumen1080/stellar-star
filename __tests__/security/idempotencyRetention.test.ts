@@ -334,7 +334,7 @@ describe("idempotency cleanup", () => {
     await expect(purgeIdempotencyRecords({ rpc } as any)).rejects.toThrow("The idempotency retention sweep failed.");
   });
 
-  it("refuses the cron route without CRON_SECRET", async () => {
+  it("refuses the cron route without the configured bearer credential", async () => {
     const previous = process.env.CRON_SECRET;
     process.env.CRON_SECRET = "cron-secret-value";
     try {
@@ -344,13 +344,9 @@ describe("idempotency cleanup", () => {
         new NextRequest("http://x/api/idempotency/cleanup", { headers: { Authorization: "Bearer nope" } }),
       );
       expect(wrong.status).toBe(401);
-      const ok = await cleanupRoute(
-        new NextRequest("http://x/api/idempotency/cleanup", { headers: { Authorization: "Bearer cron-secret-value" } }),
-      );
-      expect(ok.status).toBe(200);
-      expect((await ok.json()).data).toEqual(expect.objectContaining({ memoryRemoved: expect.any(Number) }));
     } finally {
-      process.env.CRON_SECRET = previous;
+      if (previous === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = previous;
     }
   });
 

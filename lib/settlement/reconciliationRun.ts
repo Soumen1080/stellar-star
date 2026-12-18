@@ -112,6 +112,9 @@ export async function executeReconciliationRun(options: ExecuteRunOptions): Prom
 
   const started = clock();
   const workerId = newReconciliationWorkerId();
+  console.info(`[reconciliation:run] ${JSON.stringify({
+    event: "run-started", requestId: options.requestId, workerId, trigger: options.trigger,
+  })}`);
   const totals = { processed: 0, recorded: 0, escalated: 0, pending: 0, failed: 0 };
   let deadLettered = 0;
   let leaseLost = 0;
