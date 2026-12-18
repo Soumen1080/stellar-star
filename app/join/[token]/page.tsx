@@ -2,8 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { Users, CheckCircle2, AlertCircle, ArrowRight, ShieldCheck, Loader2, Sparkles } from "lucide-react";
+import { CheckCircle2, AlertCircle, ArrowRight, ShieldCheck, Loader2, Sparkles } from "lucide-react";
 import { useWallet } from "@/hooks/useWallet";
 import { useSession } from "@/lib/supabase/useSession";
 import { useToast } from "@/components/ui/Toast";
@@ -14,54 +13,96 @@ import {
   isIdempotencyConflict,
 } from "@/lib/idempotency/client";
 
+type Recovery = { message: string; action: "retry" | "wallet" | "organizer" | "verify" };
+
+const temporaryFailure: Recovery = {
+  message: "The invitation service is temporarily unavailable. Try again in a moment.",
+  action: "retry",
+};
+
+function recoveryFor(status: number, code?: string): Recovery {
+  if (status >= 500 || status === 429 || code === "IDEMPOTENCY_IN_PROGRESS") {
+    return temporaryFailure;
+  }
+  switch (code) {
+    case "INVITE_EXPIRED":
+      return { message: "This invitation has expired. Ask the organizer for a new link.", action: "organizer" };
+    case "INVITE_REVOKED":
+      return { message: "The organizer revoked this invitation. Ask them for a new link.", action: "organizer" };
+    case "INVITE_EXHAUSTED":
+      return { message: "This invitation has no uses left. Ask the organizer for a new link.", action: "organizer" };
+    case "WALLET_ALREADY_MEMBER":
+      return { message: "This wallet already joined. Open Trips or switch wallets to use another account.", action: "wallet" };
+    case "AUTH_REQUIRED":
+    case "INVALID_CLAIM_WALLET":
+      return { message: "Reconnect your wallet to sign in and join this trip.", action: "wallet" };
+    case "SLOT_ALREADY_CLAIMED":
+    case "MEMBER_NOT_FOUND":
+      return { message: "This slot is unavailable. Check for other slots or ask the organizer for a new link.", action: "verify" };
+    case "IDEMPOTENCY_CONFLICT":
+      return { message: "The selected slot has changed. Confirm the slot and try again.", action: "retry" };
+    default:
+      return { message: "Check the invitation link or ask the organizer for a new one.", action: "organizer" };
+  }
+}
+
 export default function JoinTripPage() {
   const params = useParams();
   const router = useRouter();
   const token = typeof params?.token === "string" ? params.token : "";
 
-  const { isConnected, publicKey, connect } = useWallet();
+  const { isConnected, publicKey, connect, disconnect } = useWallet();
   const { sessionToken } = useSession();
-  const { success: toastSuccess, error: toastError } = useToast();
+  const { success: toastSuccess } = useToast();
 
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState<TripInviteSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<Recovery | null>(null);
+  const [verification, setVerification] = useState(0);
   const [selectedMemberId, setSelectedMemberId] = useState<string>("");
   const [claiming, setClaiming] = useState(false);
 
+  // Reuse one key while retrying this claim.
+  const claimKey = useRef(createIdempotencyKeyHolder());
+
+  useEffect(() => {
+    claimKey.current.reset();
+  }, [token]);
+
   useEffect(() => {
     if (!token) {
-      setError("Invitation link is missing token.");
+      setRecovery(recoveryFor(400, "INVITE_TOKEN_REQUIRED"));
       setLoading(false);
       return;
     }
 
+    const controller = new AbortController();
     async function fetchSummary() {
+      setLoading(true);
+      setSummary(null);
+      setRecovery(null);
       try {
-        setLoading(true);
-        const res = await fetch(`/api/invitations/verify?token=${encodeURIComponent(token)}`);
+        const res = await fetch(`/api/invitations/verify?token=${encodeURIComponent(token)}`, {
+          signal: controller.signal,
+        });
         const data = await res.json();
+        if (controller.signal.aborted) return;
         if (!res.ok) {
-          throw new Error(data.error || "Failed to verify invitation.");
+          setRecovery(recoveryFor(res.status, data.code));
+          return;
         }
         setSummary(data);
-        if (data.memberId) {
-          setSelectedMemberId(data.memberId);
-        } else if (data.unclaimedMembers?.length > 0) {
-          setSelectedMemberId(data.unclaimedMembers[0].id);
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Invalid invitation.");
+        setSelectedMemberId(data.memberId ?? data.unclaimedMembers?.[0]?.id ?? "");
+      } catch {
+        if (!controller.signal.aborted) setRecovery(temporaryFailure);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
 
-    fetchSummary();
-  }, [token]);
-
-  // One key per claim attempt, reused on retry so a double tap claims once (#412).
-  const claimKey = useRef(createIdempotencyKeyHolder());
+    void fetchSummary();
+    return () => controller.abort();
+  }, [token, verification]);
 
   const handleClaim = async () => {
     if (!isConnected || !publicKey) {
@@ -69,6 +110,7 @@ export default function JoinTripPage() {
       return;
     }
 
+    setRecovery(null);
     setClaiming(true);
     try {
       const res = await fetch("/api/invitations/claim", {
@@ -87,7 +129,8 @@ export default function JoinTripPage() {
       const data = await res.json();
       if (res.ok || isIdempotencyConflict(res.status, data)) claimKey.current.reset();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to claim invitation slot.");
+        setRecovery(recoveryFor(res.status, data.code));
+        return;
       }
 
       toastSuccess(
@@ -95,10 +138,8 @@ export default function JoinTripPage() {
         `You have claimed the slot "${data.memberName}" for ${data.tripName}.`,
       );
       router.push(`/trips/${data.tripId}`);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to join trip.";
-      toastError("Join failed", message);
-      setError(message);
+    } catch {
+      setRecovery(temporaryFailure);
     } finally {
       setClaiming(false);
     }
@@ -113,21 +154,20 @@ export default function JoinTripPage() {
     );
   }
 
-  if (error || !summary) {
+  if (!summary || recovery?.action === "organizer") {
+    const canRetry = recovery?.action === "retry";
     return (
       <div className="max-w-md mx-auto my-12 p-6 bg-white rounded-2xl border border-[#EEEEEE] shadow-sm text-center">
         <div className="w-12 h-12 rounded-full bg-red-50 text-red-500 flex items-center justify-center mx-auto mb-4">
           <AlertCircle size={24} />
         </div>
         <h2 className="text-lg font-bold text-[#0F0F14] mb-2">Invitation Unavailable</h2>
-        <p className="text-sm text-[#666] mb-6">
-          {error || "This invitation link is invalid, expired, or has already been revoked."}
-        </p>
+        <p role="alert" className="text-sm text-[#666] mb-6">{recovery?.message}</p>
         <button
-          onClick={() => router.push("/trips")}
+          onClick={() => canRetry ? setVerification((previous) => previous + 1) : router.push("/trips")}
           className="w-full py-2.5 px-4 rounded-xl bg-[#0F0F14] text-white text-sm font-semibold hover:bg-[#222] transition-colors"
         >
-          Go to Trips
+          {canRetry ? "Try again" : "Go to Trips"}
         </button>
       </div>
     );
@@ -182,6 +222,7 @@ export default function JoinTripPage() {
                     name="member_slot"
                     value={m.id}
                     checked={selectedMemberId === m.id}
+                    disabled={claiming || recovery?.action === "retry"}
                     onChange={() => setSelectedMemberId(m.id)}
                     className="accent-[#2DD4BF]"
                   />
@@ -199,7 +240,17 @@ export default function JoinTripPage() {
       )}
 
       <div className="space-y-3">
-        {!isConnected ? (
+        {recovery && <p role="alert" className="text-sm text-red-700">{recovery.message}</p>}
+        {recovery?.action === "wallet" && isConnected ? (
+          <div className="flex justify-center gap-4 text-sm font-semibold">
+            <button onClick={disconnect}>Disconnect wallet</button>
+            <button onClick={() => router.push("/trips")}>Go to Trips</button>
+          </div>
+        ) : recovery?.action === "verify" ? (
+          <button onClick={() => setVerification((previous) => previous + 1)} className="text-sm font-semibold">
+            Check available slots
+          </button>
+        ) : !isConnected ? (
           <button
             onClick={connect}
             className="w-full py-3 px-4 rounded-xl bg-[#0F0F14] text-[#2DD4BF] text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#1A1A22] transition-colors"
@@ -221,7 +272,7 @@ export default function JoinTripPage() {
             ) : (
               <>
                 <CheckCircle2 size={16} />
-                Confirm & Join Trip
+                {recovery?.action === "retry" ? "Try again" : "Confirm & Join Trip"}
               </>
             )}
           </button>
