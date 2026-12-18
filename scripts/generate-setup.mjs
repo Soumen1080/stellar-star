@@ -19,6 +19,7 @@ function generateSetup(output) {
     "-- Run once in a fresh Supabase project as the database owner via the SQL Editor.",
     "-- Platform prerequisites: anon, authenticated, service_role and Supabase Storage.",
     "-- The baseline enables pgcrypto and initializes Realtime if needed.",
+    "-- Test a fresh install on disposable PostgreSQL with node scripts/check-clean-install.mjs.",
     "-- Wallet policies use the wallet_address claim in the server-issued JWT.",
     "",
     "BEGIN;",

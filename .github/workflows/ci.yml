@@ -188,6 +188,19 @@ jobs:
     name: Database schema and migration hygiene
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-key
@@ -202,6 +215,16 @@ jobs:
         with:
           node-version: 20
           cache: npm
+
+      - name: Run the one-shot installer on a blank PostgreSQL database
+        shell: bash
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: |
+          echo '### Clean PostgreSQL installation' >> "$GITHUB_STEP_SUMMARY"
+          node scripts/check-clean-install.mjs 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install dependencies
         run: npm ci
