@@ -1,0 +1,103 @@
+name: Dependency Compatibility & Supply-Chain Scan
+
+on:
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "contract/Cargo.toml"
+      - "contract/Cargo.lock"
+      - ".github/workflows/**"
+      - ".github/dependabot.yml"
+      - "scripts/supply-chain.mjs"
+      - "release/readiness-policy.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility-and-supply-chain:
+    name: Lock Enforcement, Scans, Compatibility & Provenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-key
+      SUPABASE_JWT_SECRET: dev-local-jwt-secret-not-for-production-use
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            contract/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('contract/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Install dependencies strictly from lockfile
+        run: npm ci
+
+      - name: Enforce npm and Cargo lockfiles
+        run: npm run supply-chain:locks
+
+      - name: Scan repository for exposed secrets
+        run: npm run supply-chain:secrets -- --evidence-out release/evidence/secret-scan.json
+
+      - name: Scan npm production dependencies (critical/high gate)
+        shell: bash
+        run: |
+          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json" || true
+          npm run supply-chain:deps -- --npm-audit "$RUNNER_TEMP/npm-audit.json" --evidence-out release/evidence/dependency-scan.json
+
+      - name: Compatibility check — TypeScript & ESLint
+        run: |
+          npx tsc --noEmit
+          npm run lint
+
+      - name: Compatibility check — Jest test suite
+        run: npm test -- --runInBand
+
+      - name: Compatibility check — OpenAPI, schema types & security build
+        run: |
+          npm run openapi:check
+          npm run db:types:verify
+          npm run test:security-build
+
+      - name: Compatibility check — Soroban contract tests (locked)
+        working-directory: contract
+        run: cargo test --locked
+
+      - name: Generate SBOMs and signed SLSA provenance
+        run: |
+          npm run supply-chain:provenance -- --out-dir release/supply-chain --evidence-out release/evidence/supply-chain-provenance.json
+          npm run supply-chain:verify -- --bundle-dir release/supply-chain
+
+      - name: Upload retrievable supply-chain artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-compatibility-artifacts-${{ github.run_id }}
+          path: |
+            release/supply-chain/
+            release/evidence/
+          retention-days: 90

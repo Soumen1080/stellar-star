@@ -1,0 +1,12 @@
+# Supply-chain and release governance ownership (#481)
+# Dependency updates, lockfiles, release policies, and CI provenance workflows
+# require explicit maintainer review before merge.
+/package.json @Soumen1080
+/package-lock.json @Soumen1080
+/contract/Cargo.toml @Soumen1080
+/contract/Cargo.lock @Soumen1080
+/.github/workflows/ @Soumen1080
+/.github/dependabot.yml @Soumen1080
+/release/ @Soumen1080
+/scripts/supply-chain.mjs @Soumen1080
+/scripts/release-scorecard.ts @Soumen1080
