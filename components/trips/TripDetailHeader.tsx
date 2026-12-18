@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, CheckCheck, Copy, LayoutTemplate, ReceiptText, Users } from "lucide-react";
+import { CalendarDays, CheckCheck, Copy, Edit2, LayoutTemplate, ReceiptText, Trash2, Users } from "lucide-react";
 import { TripMembersList } from "@/components/trips/TripMembersList";
 import type { Expense } from "@/types/expense";
 import type { Trip } from "@/types/trip";
@@ -17,6 +17,10 @@ interface TripDetailHeaderProps {
   onSaveTemplate?: () => void;
   /** Start a new trip from this one's structure. */
   onDuplicate?: () => void;
+  /** Edit this trip's name, members, dates or preferences. */
+  onEdit?: () => void;
+  /** Delete this trip. */
+  onDelete?: () => void;
   currentWallet?: string | null;
   onRoleChanged?: () => Promise<void>;
 }
@@ -34,6 +38,8 @@ export function TripDetailHeader({
   onOpenInvite,
   onSaveTemplate,
   onDuplicate,
+  onEdit,
+  onDelete,
   currentWallet,
   onRoleChanged,
 }: TripDetailHeaderProps) {
@@ -108,8 +114,14 @@ export function TripDetailHeader({
             )}
           </div>
         </div>
-        {(onSaveTemplate || onDuplicate) && (
+        {(onEdit || onSaveTemplate || onDuplicate || onDelete) && (
           <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row">
+            {onEdit && (
+              <button type="button" onClick={onEdit} className={actionClass}>
+                <Edit2 size={11} />
+                Edit
+              </button>
+            )}
             {onSaveTemplate && (
               <button type="button" onClick={onSaveTemplate} className={actionClass}>
                 <LayoutTemplate size={11} />
@@ -120,6 +132,16 @@ export function TripDetailHeader({
               <button type="button" onClick={onDuplicate} className={actionClass}>
                 <Copy size={11} />
                 Duplicate
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50 transition-all"
+              >
+                <Trash2 size={11} />
+                Delete
               </button>
             )}
           </div>

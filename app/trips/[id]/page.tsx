@@ -5,9 +5,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useParams } from "next/navigation";
 import type { Metadata } from "next";
 import { AuthGuard } from "@/components/auth/AuthGuard";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { ExpenseForm } from "@/components/expenses/ExpenseForm";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
+import { TripForm } from "@/components/trips/TripForm";
 import { SettlementSummary } from "@/components/trips/SettlementSummary"; import { TripDetailHeader } from "@/components/trips/TripDetailHeader";
 import { TripDetailNav } from "@/components/trips/TripDetailNav"; import { TripExpensesPanel } from "@/components/trips/TripExpensesPanel";
 import { TripNotFound } from "@/components/trips/TripNotFound"; import { TripPaymentProgressBanner } from "@/components/trips/TripPaymentProgressBanner";
@@ -25,7 +27,7 @@ import { useWallet } from "@/hooks/useWallet";
 import { Spinner } from "@/components/ui/Spinner";
 import { sanitizeMetadata, sanitizeText, sanitizeWalletLabel } from "@/lib/utils";
 import { memberHasPermission, memberRole } from "@/lib/trip/roles";
-import type { RecurringExpenseRule } from "@/types/trip";
+import type { RecurringExpenseRule, TripFormData } from "@/types/trip";
 
 /**
  * Builds safe page metadata and enforces a content security policy for trip details,
@@ -53,7 +55,8 @@ export function generateTripMetadata({ tripName, walletAddress, tripId }: { trip
 export default function TripDetailPage() {
   const params = useParams<{ id: string }>();
   const safeId = sanitizeText(params?.id ?? "");
-  const { trips, getTrip, settleTrip, addExpenseToTrip, updateTrip, isLoading, refresh } = useTrip();
+  const demo = useDemoMode();
+  const { trips = [], getTrip, settleTrip, addExpenseToTrip, updateTrip, deleteTrip, isLoading, refresh } = useTrip();
   const { expenses } = useExpense();
   const { publicKey } = useWallet();
   const { user } = useAuth();
@@ -62,9 +65,12 @@ export default function TripDetailPage() {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
   const [showDuplicate, setShowDuplicate] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   // The recurring rule the expense form is pre-filled from, if any.
   const [ruleForExpense, setRuleForExpense] = useState<RecurringExpenseRule | null>(null);
-  const { error: toastError } = useToast();
+  const { success: toastSuccess, error: toastError } = useToast();
 
   const trip = getTrip(safeId);
 
@@ -92,8 +98,8 @@ export default function TripDetailPage() {
     expense.shares.filter((share) => share.walletAddress === publicKey)
   );
   const isTripSettled = trip?.settled ?? false;
-  const { events: onChainEvents } = useContractEvents(trip?.id, tripExpenses, {
-    isActive: trip ? !isTripSettled : false,
+  const { events: onChainEvents } = useContractEvents(demo ? undefined : trip?.id, tripExpenses, {
+    isActive: !demo && (trip ? !isTripSettled : false),
     isSettled: isTripSettled,
   });
 
@@ -115,13 +121,13 @@ export default function TripDetailPage() {
     (member) => member.walletAddress?.trim().toUpperCase() === publicKey?.trim().toUpperCase(),
   );
   const callerRole = callerMember ? memberRole(callerMember, trip) : null;
-  const isOwner = callerRole === "owner";
+  const isOwner = demo || callerRole === "owner";
   const canAddExpenses = isOwner || Boolean(
     callerMember &&
     memberHasPermission(callerMember, "expenses.manage", trip) &&
     trip.permissions?.membersCanAddExpenses !== false,
   );
-  const canInvite = Boolean(
+  const canInvite = !demo && Boolean(
     callerMember &&
     memberHasPermission(callerMember, "members.manage", trip) &&
     (callerRole === "owner" || callerRole === "organizer" || trip.permissions?.membersCanInvite !== false),
@@ -129,9 +135,42 @@ export default function TripDetailPage() {
   const canExport = isOwner || Boolean(
     callerMember && memberHasPermission(callerMember, "exports.view", trip),
   );
-  const canManageReminders = isOwner || Boolean(
+  const canManageReminders = !demo && Boolean(
     callerMember && memberHasPermission(callerMember, "reminders.manage", trip),
   );
+
+  const handleUpdateTrip = async (data: TripFormData) => {
+    if (!updateTrip) return;
+    setSavingEdit(true);
+    try {
+      await updateTrip(trip.id, {
+        name: data.name,
+        description: data.description || undefined,
+        members: data.members,
+        startsOn: data.startsOn || undefined,
+        endsOn: data.endsOn || undefined,
+        recurringRules: data.recurringRules,
+        permissions: data.permissions,
+      });
+      toastSuccess("Trip updated!", `"${sanitizeText(data.name)}" has been updated.`);
+      setShowEditModal(false);
+    } catch (err: any) {
+      toastError("Update failed", sanitizeText(err?.message || "Could not update trip. Please try again."));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteTrip = async () => {
+    if (!deleteTrip) return;
+    try {
+      await deleteTrip(trip.id);
+      setShowDeleteModal(false);
+      toastSuccess("Trip deleted", "The trip has been deleted.");
+    } catch (err: any) {
+      toastError("Failed to delete trip", sanitizeText(err?.message || "Could not delete this trip."));
+    }
+  };
   const openExpenseForm = (rule: RecurringExpenseRule | null) => {
     setRuleForExpense(rule);
     setShowExpenseForm(true);
@@ -156,7 +195,9 @@ export default function TripDetailPage() {
             currentWallet={publicKey}
             onRoleChanged={refresh}
             onOpenInvite={canInvite ? () => setShowInviteModal(true) : undefined}
-            onSaveTemplate={() => setShowSaveTemplate(true)}
+            onEdit={isOwner && updateTrip ? () => setShowEditModal(true) : undefined}
+            onDelete={isOwner && deleteTrip ? () => setShowDeleteModal(true) : undefined}
+            onSaveTemplate={demo ? undefined : () => setShowSaveTemplate(true)}
             onDuplicate={() => setShowDuplicate(true)}
           />
           <TripRecurringRules
@@ -164,10 +205,10 @@ export default function TripDetailPage() {
             members={trip.members}
             onAddFromRule={canAddExpenses ? openExpenseForm : undefined}
           />
-          {!trip.settled && <TripWalletChangeBanner tripId={trip.id} />}
+          {!demo && !trip.settled && <TripWalletChangeBanner tripId={trip.id} />}
           {publicKey && <TripPaymentProgressBanner shares={myShares} />}
           {canExport && <TripExportMenu trip={trip} expenses={tripExpenses} />}
-          {publicKey && canManageReminders && <ReminderSchedulePanel tripId={trip.id} />}
+          {!demo && publicKey && canManageReminders && <ReminderSchedulePanel tripId={trip.id} />}
           <TripTabs activeTab={activeTab} onChange={setActiveTab} />
 
           <AnimatePresence mode="wait">
@@ -291,6 +332,57 @@ export default function TripDetailPage() {
           onDone={() => setShowDuplicate(false)}
           onCancel={() => setShowDuplicate(false)}
         />
+      </Modal>
+      <Modal
+        open={showEditModal}
+        onClose={() => setShowEditModal(false)}
+        title="Edit Trip"
+        description="Update trip details, members, dates, or preferences."
+        size="lg"
+      >
+        <TripForm
+          key={`edit-${trip.id}`}
+          initialData={{
+            name: trip.name,
+            description: trip.description ?? "",
+            members: trip.members,
+            startsOn: trip.startsOn,
+            endsOn: trip.endsOn,
+            recurringRules: trip.recurringRules,
+            permissions: trip.permissions,
+          }}
+          currentUserPublicKey={publicKey}
+          currentUserName={user?.displayName}
+          submitLabel="Save changes"
+          submitting={savingEdit}
+          onSubmit={handleUpdateTrip}
+          onCancel={() => setShowEditModal(false)}
+        />
+      </Modal>
+
+      <Modal
+        open={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        title="Delete this trip?"
+        description="This permanently removes the trip. Its expenses will not be deleted."
+        size="sm"
+      >
+        <ModalFooter>
+          <button
+            type="button"
+            onClick={() => setShowDeleteModal(false)}
+            className="px-3 py-2 rounded-lg text-sm font-semibold text-[#555] hover:bg-[#F5F5F5] transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleDeleteTrip}
+            className="px-3 py-2 rounded-lg text-sm font-semibold text-white bg-red-600 hover:bg-red-700 transition-colors"
+          >
+            Delete trip
+          </button>
+        </ModalFooter>
       </Modal>
     </AuthGuard>
   );

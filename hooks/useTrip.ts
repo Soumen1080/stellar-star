@@ -1,10 +1,24 @@
 "use client";
 
 import { useMemo } from "react";
-import { useTripContext } from "@/context/TripContext";
+import { useDemoMode } from "@/components/auth/DevelopmentDemo";
+import { useDemoTrips } from "@/components/auth/DemoTrips";
+import { useOptionalTripContext, type TripContextType } from "@/context/TripContext";
 import type { Trip } from "@/types/trip";
 
-export const useTrip = useTripContext;
+export function useTrip(): TripContextType {
+  const demo = useDemoMode();
+  const demoTrips = useDemoTrips();
+  const tripContext = useOptionalTripContext();
+
+  if (demo && demoTrips) {
+    return demoTrips;
+  }
+  if (tripContext) {
+    return tripContext;
+  }
+  throw new Error("useTripContext must be used inside <TripProvider>");
+}
 
 export function filterTrips(trips: Trip[], query: string): Trip[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -18,9 +32,9 @@ export function filterTrips(trips: Trip[], query: string): Trip[] {
   );
 }
 
-/** Filters the already-loaded wallet collection after the debounced query changes. */
+/** Filters the already-loaded trip collection after the debounced query changes. */
 export function useTripSearch(query: string) {
-  const tripContext = useTripContext();
+  const tripContext = useTrip();
   const filteredTrips = useMemo(
     () => filterTrips(tripContext.trips, query),
     [query, tripContext.trips],
