@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 54,
+  "totalMigrations": 55,
   "migrations": [
     {
       "sequence": 1,
@@ -544,6 +544,16 @@
       "checksum": "0e73fef944a72e6a",
       "sha256": "0e73fef944a72e6a9d559d56f983e4b1cf2d8b8c8d5fad9b41f3f7a856119612",
       "description": "Wallet-scoped reconciliation claims and atomic settlement completion under a live lease"
+    },
+    {
+      "sequence": 55,
+      "id": "0033_destination_catalog",
+      "version": "0033",
+      "filename": "0033_destination_catalog.sql",
+      "name": "0033_destination_catalog",
+      "checksum": "5a6558d3f3a1184d",
+      "sha256": "5a6558d3f3a1184d30d1ea226e145ffd4274c377290d037d887aabde567b7c96",
+      "description": "Public destination catalog, dated departures and private booking snapshots (#552)"
     }
   ]
 }
