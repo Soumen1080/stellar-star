@@ -155,6 +155,7 @@ const SERVICE_ROLE_ROUTES: Record<string, string> = {
   "app/api/outbox/worker/route.ts": "SR-11: cron secret",
   "app/api/reminders/run/route.ts": "SR-12: cron secret",
   "app/api/reminders/unsubscribe/route.ts": "SR-13: signed unsubscribe capability, no session",
+  "app/api/manage/destinations/route.ts": "SR-15: staff wallet allowlists and publisher permission",
   "app/api/support/lookup/route.ts": "SR-14: staff credentials",
   "app/api/support/audit-logs/route.ts": "SR-14: staff credentials",
   "app/api/support/actions/route.ts": "SR-14: staff credentials",

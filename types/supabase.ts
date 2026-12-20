@@ -11,6 +11,7 @@
  * silently resolves every query to `never`.
  */
 
+import type { Action, Destination, Edition } from "@/lib/catalog/publishing";
 import type {
   HouseholdChoreCompletionRow,
   HouseholdChorePreferenceRow,
@@ -27,6 +28,15 @@ export type Json =
 
 /** Columns the database owns. Clients never send them on insert or update. */
 type ServerManaged = "id" | "created_at" | "updated_at" | "member_wallets";
+
+export type DestinationRevisionRow = {
+  slug: string;
+  revision: number;
+  action: Action;
+  content: Destination;
+  actor_wallet: string;
+  created_at: string;
+};
 
 export type UserRow = {
   id: string;
@@ -870,6 +880,12 @@ export type ReconciliationWorkerRunRow = {
 export type Database = {
   public: {
     Tables: {
+      destination_revisions: {
+        Row: DestinationRevisionRow;
+        Insert: Omit<DestinationRevisionRow, "created_at">;
+        Update: never;
+        Relationships: [];
+      };
       users: {
         Row: UserRow;
         Insert: {
@@ -1570,7 +1586,13 @@ export type Database = {
         Relationships: [];
       };
     };
-    Views: { [_ in never]: never };
+    Views: {
+      destination_heads: { Row: Edition; Relationships: [] };
+      published_destinations: {
+        Row: Pick<DestinationRevisionRow, "slug" | "revision" | "content">;
+        Relationships: [];
+      };
+    };
     Functions: {
       resolve_expense_dispute: {
         Args: { p_dispute_id: string; p_action: "upheld" | "dismissed" | "adjusted"; p_reason: string };

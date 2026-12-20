@@ -2,6 +2,8 @@
 if (typeof window !== "undefined") throw new Error("serverEnv cannot run in a browser.");
 
 export const serverEnv = {
+  destinationEditors: process.env.DESTINATION_EDITOR_WALLETS,
+  destinationPublishers: process.env.DESTINATION_PUBLISHER_WALLETS,
   nodeEnv: process.env.NODE_ENV,
   validateProduction: process.env.VALIDATE_PRODUCTION,
   jwtActiveKeyId: process.env.JWT_ACTIVE_KEY_ID,

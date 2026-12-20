@@ -12632,5 +12632,47 @@ INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, versio
 VALUES ('0033_reconciliation_claim_ownership', 54, '0033_reconciliation_claim_ownership.sql', '0033',
   '0e73fef944a72e6a9d559d56f983e4b1cf2d8b8c8d5fad9b41f3f7a856119612', 'cd017befbd7a08c0e6155e277d3d8f14582176d12203018c154e833a9afb18d1');
 
+-- Migration 55: 0034_destination_publishing.sql
+-- #554. The unique next revision serializes competing saves across workers.
+-- The actor and action are part of the same append as the content.
+CREATE TABLE public.destination_revisions (
+  slug text NOT NULL CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+  revision integer NOT NULL CHECK (revision > 0),
+  action text NOT NULL CHECK (action IN ('save', 'publish', 'archive')),
+  content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
+  actor_wallet text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (slug, revision)
+);
+ALTER TABLE public.destination_revisions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.destination_revisions FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT, INSERT ON public.destination_revisions TO service_role;
+
+-- The owner view intentionally projects only released content. Filter archives
+-- AFTER choosing the latest release so older publications cannot resurface.
+CREATE VIEW public.published_destinations WITH (security_barrier = true) AS
+SELECT slug, revision, content FROM (
+  SELECT DISTINCT ON (slug) slug, revision, action, content
+  FROM public.destination_revisions
+  WHERE action IN ('publish', 'archive')
+  ORDER BY slug, revision DESC
+) releases WHERE action = 'publish';
+REVOKE ALL ON public.published_destinations FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.published_destinations TO anon, authenticated, service_role;
+
+CREATE VIEW public.destination_heads AS
+SELECT latest.slug, latest.revision, latest.content AS draft,
+       live.content AS published, live.revision AS published_revision
+FROM (
+  SELECT DISTINCT ON (slug) slug, revision, content
+  FROM public.destination_revisions ORDER BY slug, revision DESC
+) latest LEFT JOIN public.published_destinations live USING (slug);
+REVOKE ALL ON public.destination_heads FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.destination_heads TO service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0034_destination_publishing', 55, '0034_destination_publishing.sql', '0034',
+  '5d9e838406919d6bf272a98121c89d7b81087a2a93874659306a498078076761', 'fedc38fb2ac2d0efcb5a624619dd2551abb8df03ceb4588c09886bfbc642d011');
+
 NOTIFY pgrst, 'reload schema';
 COMMIT;
