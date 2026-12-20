@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Snow caps above a blue mountain lake and pine forest">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#528fba"/><stop offset="1" stop-color="#f0dbbf"/></linearGradient>
+    <path id="pine" d="M0 0l-15 40h8l-17 36h48L7 40h8z" fill="#103849"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v360H0z"/>
+  <circle cx="456" cy="89" r="55" fill="#ffe4a9"/>
+  <path fill="#779bb4" d="M0 201 112 86l65 56L291 23l106 125 38-35 127 114H0"/>
+  <path fill="#416c90" d="m291 23 106 125 38-35 127 114H324l-59-95 43-19z"/>
+  <path fill="#fff8e5" d="m176 143 115-120 91 107-65-34-18 19-25-26-17 35-12-8z"/>
+  <path fill="#215766" d="M0 117q133 93 303 103 157-10 337-117v198H0z"/>
+  <path fill="#62c1c8" d="M0 231h640v129H0z"/>
+  <path fill="#86d6d4" d="m190 232 127 98 117-98z"/>
+  <path d="M90 265h230m-58 26h180m-74-42h115" stroke="#d1f1df" stroke-width="4"/>
+  <path fill="#103849" d="M0 234 326 360H0zm640 18L394 360h246z"/>
+  <use href="#pine" x="95" y="206"/><use href="#pine" x="140" y="232"/><use href="#pine" x="576" y="215"/><use href="#pine" x="611" y="196"/>
+</svg>

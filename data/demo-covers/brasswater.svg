@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Lanterns over the Brasswater canal at dusk">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#463569"/><stop offset="1" stop-color="#fc9687"/></linearGradient>
+    <g id="house"><path d="M0 255V120l40-37 40 37v135" fill="#342e56"/><path d="M18 138v22m22-22v22m22-22v22m-44 23v22m22-22v22m22-22v22" stroke="#ffc570" stroke-width="10"/></g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v270H0z"/>
+  <circle cx="385" cy="147" r="64" fill="#ffda99"/>
+  <use href="#house" x="3" y="-20"/><use href="#house" x="84" y="5"/><use href="#house" x="165" y="34"/>
+  <use href="#house" x="435" y="40"/><use href="#house" x="516"/><use href="#house" x="597" y="-40"/>
+  <path fill="#342e56" d="M0 214q300-63 640 0v55H0z"/>
+  <path fill="#f39582" d="M212 255a107 50 0 0 1 214 0"/>
+  <path fill="#494372" d="M0 250h640v110H0z"/>
+  <path fill="#f49877" d="M206 250h218l-56 12 68 8-152 7 111 15-120 5 72-16-129-13 74-5zm85 66 70-10-26 13 24 17z"/>
+  <path d="M0 5Q300 130 640 8" fill="none" stroke="#252648" stroke-width="4"/>
+  <path d="M55 27v22m88 2v22m108-8v22m120-22v22m121-39v22m95-44v22" stroke="#ffb735" stroke-width="24" stroke-linecap="round"/>
+</svg>

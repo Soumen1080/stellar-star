@@ -56,3 +56,6 @@ e2e/.testnet-fixtures.json
 
 # Generated supply-chain SBOM and provenance bundles (uploaded as CI artifacts)
 /release/supply-chain/
+
+# Local-only catalog examples and offline preview
+/.demo-trip-catalog/
