@@ -4,7 +4,7 @@
 
 import React from "react";
 import { render, screen, act } from "@testing-library/react";
-import { generateTripMetadata } from "@/app/trips/[id]/page";
+import { generateTripMetadata } from "@/app/trips/[id]/metadata";
 import { generateMetadata as generateLayoutMetadata } from "@/app/trips/[id]/layout";
 import { ToastProvider, useToast } from "@/components/system/Toast";
 import TripDetailPage from "@/app/trips/[id]/page";

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { Menu, X, LogOut, User, LayoutDashboard, Receipt, Map, ChevronDown, Copy, BarChart2, Code, Shield, HelpCircle, Activity } from "lucide-react";
@@ -17,12 +18,39 @@ export default function Header() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
-  const { isConnected, publicKey, disconnect } = useWallet();
+  const { publicKey, disconnect } = useWallet();
   const { user, isAuthenticated, signOut } = useAuth();
   const { error: toastError } = useToast();
   const { locale, setLocale, t } = useLocale();
 
+  const pathname = usePathname();
+  const menuButton = useRef<HTMLButtonElement>(null);
+
+  const closeMobileMenu = () => {
+    setMobileOpen(false);
+    menuButton.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMobileMenu();
+    };
+    const desktop = window.matchMedia("(min-width: 1280px)");
+    const onResize = () => {
+      if (desktop.matches) setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    desktop.addEventListener("change", onResize);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      desktop.removeEventListener("change", onResize);
+    };
+  }, [mobileOpen]);
+
   const navLinks = [
+    { label: t("nav.tripsView"), href: "/trips-view", description: t("guide.browse") },
+    { label: t("trips.myTrips"), href: "/trips", description: t("guide.organize") },
     // Anchor links must target the home page when the header is rendered on a subpage.
     { label: t("nav.features"), href: "/#features" },
     { label: t("nav.howItWorks"), href: "/#how-it-works" },
@@ -33,7 +61,7 @@ export default function Header() {
     signOut();
     disconnect();
     setUserMenuOpen(false);
-    setMobileOpen(false);
+    if (mobileOpen) closeMobileMenu();
   };
 
   const copyAddress = async () => {
@@ -97,12 +125,14 @@ export default function Header() {
               </Link>
 
               {/* Desktop Nav */}
-              <nav className="hidden md:flex items-center gap-1">
+              <nav className="hidden xl:flex items-center gap-1">
                 {navLinks.map((link) => (
                   <Link
-                    key={link.label}
+                    key={link.href}
+                    aria-current={pathname === link.href ? "page" : undefined}
+                    title={link.description}
                     href={link.href}
-                    className="px-4 py-2 text-sm font-medium text-[#555] hover:text-[#0F0F14] rounded-xl hover:bg-black/5 transition-all duration-150"
+                    className="px-2 py-2 text-sm font-medium text-[#555] hover:text-[#0F0F14] rounded-xl hover:bg-black/5 aria-[current=page]:bg-teal-100 aria-[current=page]:text-teal-900 transition-all duration-150"
                   >
                     {link.label}
                   </Link>
@@ -110,7 +140,7 @@ export default function Header() {
               </nav>
 
               {/* Desktop CTA */}
-              <div className="hidden md:flex items-center gap-3">
+              <div className="hidden xl:flex items-center gap-3">
                 <select
                   value={locale}
                   onChange={(e) => setLocale(e.target.value as Locale)}
@@ -135,7 +165,7 @@ export default function Header() {
                       <div className="w-7 h-7 rounded-lg bg-[#2DD4BF] flex items-center justify-center">
                         <User size={14} className="text-[#0F0F14]" />
                       </div>
-                      <span className="text-sm font-semibold text-[#0F0F14]">
+                      <span className="max-w-36 truncate text-sm font-semibold text-[#0F0F14]">
                         {user?.displayName || (publicKey ? formatAddress(publicKey, 4) : '')}
                       </span>
                       <ChevronDown
@@ -193,7 +223,7 @@ export default function Header() {
                               className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-[#0F0F14] hover:bg-[#F6F6F6] rounded-xl transition-all"
                             >
                               <Map size={16} className="text-[#555]" />
-                              {t("nav.trips")}
+                              {t("trips.myTrips")}
                             </Link>
                             <Link
                               href="/analytics"
@@ -263,8 +293,11 @@ export default function Header() {
 
               {/* Mobile Hamburger */}
               <button
+                ref={menuButton}
+                aria-expanded={mobileOpen}
+                aria-controls={mobileOpen ? "mobile-navigation" : undefined}
                 onClick={() => setMobileOpen(!mobileOpen)}
-                className="md:hidden flex items-center justify-center w-9 h-9 rounded-xl hover:bg-black/5 transition-all"
+                className="xl:hidden flex items-center justify-center w-9 h-9 rounded-xl hover:bg-black/5 transition-all"
                 aria-label="Toggle menu"
               >
                 {mobileOpen ? (
@@ -286,17 +319,20 @@ export default function Header() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="fixed top-20 left-4 right-4 z-40 bg-white rounded-2xl border border-[#E5E5E5] shadow-[0_8px_40px_-8px_rgba(0,0,0,0.15)] p-4"
+            id="mobile-navigation"
+            className="xl:hidden max-h-[calc(100dvh-6rem)] overflow-y-auto fixed top-20 left-4 right-4 z-50 bg-white rounded-2xl border border-[#E5E5E5] shadow-[0_8px_40px_-8px_rgba(0,0,0,0.15)] p-4"
           >
             <nav className="flex flex-col gap-1 mb-4">
               {navLinks.map((link) => (
                 <Link
-                  key={link.label}
+                  key={link.href}
+                  aria-current={pathname === link.href ? "page" : undefined}
                   href={link.href}
-                  onClick={() => setMobileOpen(false)}
-                  className="px-4 py-2.5 text-sm font-medium text-[#555] hover:text-[#0F0F14] rounded-xl hover:bg-black/5 transition-all"
+                  onClick={closeMobileMenu}
+                  className="px-4 py-2.5 text-sm font-medium text-[#555] hover:text-[#0F0F14] rounded-xl hover:bg-black/5 aria-[current=page]:bg-teal-100 aria-[current=page]:text-teal-900 transition-all"
                 >
                   {link.label}
+                  {link.description && <span className="block text-xs font-normal">{link.description}</span>}
                 </Link>
               ))}
             </nav>
@@ -337,7 +373,7 @@ export default function Header() {
                   {/* Nav links */}
                   <Link
                     href="/dashboard"
-                    onClick={() => setMobileOpen(false)}
+                    onClick={closeMobileMenu}
                     className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-[#0F0F14] hover:bg-black/5 rounded-xl transition-all"
                   >
                     <LayoutDashboard size={16} className="text-[#555]" />
@@ -345,23 +381,15 @@ export default function Header() {
                   </Link>
                   <Link
                     href="/expenses"
-                    onClick={() => setMobileOpen(false)}
+                    onClick={closeMobileMenu}
                     className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-[#0F0F14] hover:bg-black/5 rounded-xl transition-all"
                   >
                     <Receipt size={16} className="text-[#555]" />
                     {t("nav.expenses")}
                   </Link>
                   <Link
-                    href="/trips"
-                    onClick={() => setMobileOpen(false)}
-                    className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-[#0F0F14] hover:bg-black/5 rounded-xl transition-all"
-                  >
-                    <Map size={16} className="text-[#555]" />
-                    {t("nav.trips")}
-                  </Link>
-                  <Link
                     href="/analytics"
-                    onClick={() => setMobileOpen(false)}
+                    onClick={closeMobileMenu}
                     className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-[#0F0F14] hover:bg-black/5 rounded-xl transition-all"
                   >
                     <BarChart2 size={16} className="text-[#555]" />
@@ -369,7 +397,7 @@ export default function Header() {
                   </Link>
                   <Link
                     href="/developer"
-                    onClick={() => setMobileOpen(false)}
+                    onClick={closeMobileMenu}
                     className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-[#0F0F14] hover:bg-black/5 rounded-xl transition-all"
                   >
                     <Code size={16} className="text-[#555]" />
@@ -377,7 +405,7 @@ export default function Header() {
                   </Link>
                   <Link
                     href="/support"
-                    onClick={() => setMobileOpen(false)}
+                    onClick={closeMobileMenu}
                     className="flex items-center gap-3 px-3 py-2.5 text-sm font-medium text-[#0F0F14] hover:bg-black/5 rounded-xl transition-all"
                   >
                     <HelpCircle size={16} className="text-[#555]" />
@@ -394,7 +422,7 @@ export default function Header() {
               ) : (
                 <Link
                   href="/auth"
-                  onClick={() => setMobileOpen(false)}
+                  onClick={closeMobileMenu}
                   className="px-4 py-3 text-sm font-semibold text-center text-white bg-[#0F0F14] hover:bg-[#333] rounded-xl transition-all w-full"
                 >
                   {t("nav.signIn")}
