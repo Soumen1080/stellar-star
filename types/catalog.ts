@@ -1,0 +1,57 @@
+/** Public catalog rows. Booking ownership lives outside the catalog. */
+export type PublicationStatus = "draft" | "published" | "archived";
+export type DepartureStatus = "open" | "closed" | "archived";
+
+/** ISO calendar date at the destination, with no time or offset. */
+export type TravelDate = `${number}-${number}-${number}`;
+/** ISO timestamp with an offset, as returned by PostgREST. */
+export type BookingDeadline = `${TravelDate}T${string}`;
+
+export type CatalogDestination = {
+  id: string;
+  slug: string;
+  name: string;
+  region: string;
+  summary: string;
+  photo_urls: string[];
+  status: PublicationStatus;
+};
+
+export type CatalogPackage = {
+  id: string;
+  destination_id: string;
+  slug: string;
+  name: string;
+  itinerary: string[];
+  /** Price per seat in the currency's minor units. */
+  price_minor: number;
+  currency: string;
+  status: PublicationStatus;
+};
+
+export type CatalogDeparture = {
+  id: string;
+  package_id: string;
+  starts_on: TravelDate;
+  ends_on: TravelDate;
+  time_zone: string;
+  booking_deadline: BookingDeadline;
+  capacity: number;
+  reserved_seats: number;
+  status: DepartureStatus;
+};
+
+export type DestinationWithPackages = CatalogDestination & {
+  packages: (CatalogPackage & { departures: CatalogDeparture[] })[];
+};
+
+/** Service-only receipt. Its values never follow subsequent catalog edits. */
+export type BookingSnapshot = Readonly<{
+  booking_id: string;
+  departure_id: string;
+  seats: number;
+  booked_at: string;
+  destination: CatalogDestination;
+  package: CatalogPackage;
+  departure: CatalogDeparture;
+}>;

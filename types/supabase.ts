@@ -11,6 +11,7 @@
  * silently resolves every query to `never`.
  */
 
+import type { CatalogDestination, CatalogPackage, CatalogDeparture } from "./catalog";
 import type {
   HouseholdChoreCompletionRow,
   HouseholdChorePreferenceRow,
@@ -870,6 +871,37 @@ export type ReconciliationWorkerRunRow = {
 export type Database = {
   public: {
     Tables: {
+      catalog_destinations: {
+        Row: CatalogDestination;
+        Insert: Omit<CatalogDestination, "id" | "photo_urls" | "status"> &
+          Partial<Pick<CatalogDestination, "id" | "photo_urls" | "status">>;
+        Update: Partial<Omit<CatalogDestination, "id">>;
+        Relationships: [];
+      };
+      catalog_packages: {
+        Row: CatalogPackage;
+        Insert: Omit<CatalogPackage, "id" | "status"> & Partial<Pick<CatalogPackage, "id" | "status">>;
+        Update: Partial<Omit<CatalogPackage, "id" | "destination_id">>;
+        Relationships: [{
+          foreignKeyName: "catalog_packages_destination_id_fkey";
+          columns: ["destination_id"];
+          isOneToOne: false;
+          referencedRelation: "catalog_destinations";
+          referencedColumns: ["id"];
+        }];
+      };
+      catalog_departures: {
+        Row: CatalogDeparture;
+        Insert: Omit<CatalogDeparture, "id" | "reserved_seats" | "status"> & Partial<Pick<CatalogDeparture, "status">>;
+        Update: Partial<Omit<CatalogDeparture, "id" | "package_id" | "reserved_seats">>;
+        Relationships: [{
+          foreignKeyName: "catalog_departures_package_id_fkey";
+          columns: ["package_id"];
+          isOneToOne: false;
+          referencedRelation: "catalog_packages";
+          referencedColumns: ["id"];
+        }];
+      };
       users: {
         Row: UserRow;
         Insert: {
