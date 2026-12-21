@@ -343,21 +343,30 @@ idempotent. See [Multi-asset pool design](docs/DESIGN_MULTI_ASSET_POOL.md).
 
 | Requirement | Version |
 |-------------|---------|
-| Node.js | 18+ |
-| npm | 9+ |
+| Node.js | Exact release in `.nvmrc` |
+| npm | Exact version in `package.json#packageManager` |
 | Rust toolchain | Latest (for contract work) |
 | Stellar CLI | Latest (for contract deploy) |
 | Freighter wallet | Set to **Testnet** |
 
 ### Install and Run
 
+From the repository root, select the same Node.js release and npm version as CI.
+
+**Unix shell with nvm**
+
 ```bash
 # 1. Install from the lockfile, retaining platform-specific binaries
 npm ci --ignore-scripts --include=optional
 
-# 2. Start the dev server
-npm run dev
+```bash
+npm test -- --runInBand __tests__/stellar/assets.test.ts
+npm run build
+git diff --exit-code -- package-lock.json
 ```
+
+Start the development server with `npm run dev`. In PowerShell, use
+`npm.cmd` if your execution policy blocks the `npm.ps1` shim.
 
 > Open [http://localhost:3000](http://localhost:3000) in your browser.
 

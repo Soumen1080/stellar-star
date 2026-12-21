@@ -12,11 +12,11 @@ import {
   NATIVE_ASSET_KEY,
   assetEquals,
   assetKey,
+  buildAssetRegistry,
   formatAssetLabel,
   fromHorizonFields,
   fromSdkAsset,
   fromXdr,
-  getAssetRegistry,
   getAssetType,
   isAlphanum12,
   isAlphanum4,
@@ -33,27 +33,15 @@ import {
   tryParseAssetKey,
   validateAssetRef,
 } from "@/lib/stellar/assets";
-import { Asset, Keypair } from "@stellar/stellar-sdk";
+import { Asset, Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 
 const ISSUER_A = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 const ISSUER_B = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const COUNTERFEIT_ISSUER = "GDQNY3PBOJOKYZSRMK2S7LHHGWZIUISD4QORETLMXEWXBI7KFZZMKTL3";
 
-const BASE_ENV = { ...process.env };
+const emptyConfig = { stellarNetwork: undefined, stellarAssets: undefined, usdcIssuer: undefined };
 
 describe("Seam S1: Asset Abstraction", () => {
-  beforeEach(() => {
-    process.env = { ...BASE_ENV };
-    delete process.env.NEXT_PUBLIC_STELLAR_NETWORK;
-    delete process.env.NEXT_PUBLIC_USDC_ISSUER;
-    delete process.env.NEXT_PUBLIC_STELLAR_ASSETS;
-    delete process.env.STELLAR_CUSTOM_ASSETS;
-  });
-
-  afterEach(() => {
-    process.env = { ...BASE_ENV };
-  });
-
   // ===========================================================================
   // Invariant 1: Asset identity is (code, issuer). No code path compares codes alone.
   // ===========================================================================
@@ -389,7 +377,7 @@ describe("Seam S1: Asset Abstraction", () => {
   // ===========================================================================
   describe("Registry & Environment Overrides", () => {
     it("returns Testnet USDC issuer by default on TESTNET", () => {
-      const registry = getAssetRegistry("TESTNET");
+      const registry = buildAssetRegistry(emptyConfig);
       const usdc = registry.find((a) => a.code === "USDC");
 
       expect(usdc?.issuer).toBe(CIRCLE_USDC_ISSUER_TESTNET);
@@ -398,54 +386,107 @@ describe("Seam S1: Asset Abstraction", () => {
     });
 
     it("returns Public USDC issuer on PUBLIC network", () => {
-      const registry = getAssetRegistry("PUBLIC");
+      const registry = buildAssetRegistry({ ...emptyConfig, stellarNetwork: "PUBLIC" });
       const usdc = registry.find((a) => a.code === "USDC");
 
       expect(usdc?.issuer).toBe(CIRCLE_USDC_ISSUER_PUBLIC);
       expect(usdc?.trusted).toBe(true);
     });
 
-    it("respects NEXT_PUBLIC_USDC_ISSUER environment variable override", () => {
-      const customUsdc = Keypair.random().publicKey();
-      process.env.NEXT_PUBLIC_USDC_ISSUER = customUsdc;
+    const fixtures = [
+      {
+        network: "TESTNET",
+        passphrase: Networks.TESTNET,
+        usdcIssuer: COUNTERFEIT_ISSUER,
+        duplicate: ISSUER_B,
+        assets: JSON.stringify([
+          { code: "USDC", issuer: ISSUER_B, name: "Circle USDC", displayDecimals: 2 },
+          { code: "EURT", issuer: ISSUER_B, name: "Euro Token", trusted: false },
+        ]),
+        name: "Circle USDC",
+      },
+      {
+        network: "PUBLIC",
+        passphrase: Networks.PUBLIC,
+        usdcIssuer: ISSUER_A,
+        duplicate: COUNTERFEIT_ISSUER,
+        assets: `USDC:${COUNTERFEIT_ISSUER}, EURT:${ISSUER_A}`,
+        name: "USD Coin",
+      },
+    ] as const;
 
-      const registry = getAssetRegistry("TESTNET");
-      const usdc = registry.find((a) => a.code === "USDC");
+    it.each(fixtures)("reviews an exact issuer and builds its unsigned payment on $network", async (fixture) => {
+      const env = jest.replaceProperty(process, "env", {
+        ...process.env,
+        NEXT_PUBLIC_STELLAR_NETWORK: fixture.network,
+        NEXT_PUBLIC_USDC_ISSUER: fixture.usdcIssuer,
+        NEXT_PUBLIC_STELLAR_ASSETS: fixture.assets,
+        NEXT_PUBLIC_HORIZON_URL: undefined,
+      });
+      const horizon = jest.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const { pathname } = new URL(String(input));
+        if (pathname === "/accounts/" + ISSUER_A) return Response.json({ sequence: "1" });
+        if (pathname === "/fee_stats") return Response.json({ last_ledger_base_fee: "100", p50_accepted_fee: "100" });
+        throw new Error(`Unexpected Horizon request: ${pathname}`);
+      });
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const assets = await import("@/lib/stellar/assets");
+          const { buildPaymentTransaction } = await import("@/lib/stellar/buildTransaction");
+          const registry = assets.getAssetRegistry();
+          expect(registry.filter((asset) => asset.code === "USDC").map((asset) => asset.issuer))
+            .toEqual([fixture.usdcIssuer, fixture.duplicate]);
+          expect(registry.find((asset) => asset.code === "EURT")).toMatchObject(
+            fixture.network === "TESTNET" ? { name: "Euro Token", trusted: false } : { issuer: ISSUER_A },
+          );
+          expect(() => assets.resolveAsset("USDC")).toThrow(/ambiguous.*CODE:ISSUER/i);
 
-      expect(usdc?.issuer).toBe(customUsdc);
+          const selectedByName = assets.resolveAsset(fixture.name);
+          const selected = assets.resolveAsset(assets.assetKey(selectedByName));
+          expect(selected).toEqual(selectedByName);
+          const label = assets.formatAssetLabel(selected);
+
+          delete process.env.NEXT_PUBLIC_STELLAR_ASSETS;
+          delete process.env.NEXT_PUBLIC_USDC_ISSUER;
+          expect(assets.getAssetRegistry()).toEqual(registry);
+          expect(assets.getAssetRegistry(fixture.network === "TESTNET" ? "PUBLIC" : "TESTNET")).toHaveLength(2);
+
+          const { xdr } = await buildPaymentTransaction({
+            sourcePublicKey: ISSUER_A,
+            destinationPublicKey: ISSUER_B,
+            amount: "7.50",
+            asset: assets.assetKey(selected),
+          });
+          const transaction = TransactionBuilder.fromXDR(xdr, fixture.passphrase);
+          expect(transaction.networkPassphrase).toBe(fixture.passphrase);
+          expect(transaction.signatures).toHaveLength(0);
+          if (!("operations" in transaction)) throw new Error("Expected a classic transaction.");
+          const [payment] = transaction.operations;
+          if (payment.type !== "payment") throw new Error("Expected a payment operation.");
+          expect(payment.asset.getIssuer()).toBe(selected.issuer);
+          expect(label).toBe(`${payment.asset.getCode()} (${payment.asset.getIssuer()})`);
+        });
+      } finally {
+        horizon.mockRestore();
+        env.restore();
+      }
     });
 
-    it("parses custom assets from NEXT_PUBLIC_STELLAR_ASSETS JSON", () => {
-      const customIssuer = Keypair.random().publicKey();
-      process.env.NEXT_PUBLIC_STELLAR_ASSETS = JSON.stringify([
-        {
-          code: "EURT",
-          issuer: customIssuer,
-          name: "Euro Token",
-          displayDecimals: 2,
-          trusted: true,
-        },
-      ]);
-
-      const registry = getAssetRegistry("TESTNET");
-      const eurt = registry.find((a) => a.code === "EURT");
-
-      expect(eurt).toBeDefined();
-      expect(eurt?.issuer).toBe(customIssuer);
-      expect(eurt?.name).toBe("Euro Token");
-      expect(eurt?.trusted).toBe(true);
-    });
-
-    it("parses custom assets from comma-separated string", () => {
-      const customIssuer = Keypair.random().publicKey();
-      process.env.NEXT_PUBLIC_STELLAR_ASSETS = `EURT:${customIssuer}`;
-
-      const registry = getAssetRegistry("TESTNET");
-      const eurt = registry.find((a) => a.code === "EURT");
-
-      expect(eurt).toBeDefined();
-      expect(eurt?.issuer).toBe(customIssuer);
-      expect(eurt?.trusted).toBe(true);
+    it.each([
+      [{ stellarNetwork: "MAINNET" }, /NEXT_PUBLIC_STELLAR_NETWORK.*TESTNET.*PUBLIC/],
+      [{ usdcIssuer: "invalid-issuer" }, /NEXT_PUBLIC_USDC_ISSUER.*valid Stellar public key/],
+      [{ stellarNetwork: "PUBLIC", usdcIssuer: ISSUER_B }, /NEXT_PUBLIC_USDC_ISSUER.*issuer on PUBLIC/],
+      [{ stellarNetwork: "TESTNET", usdcIssuer: ISSUER_A }, /NEXT_PUBLIC_USDC_ISSUER.*issuer on TESTNET/],
+      [{ stellarAssets: '[{"code"' }, /NEXT_PUBLIC_STELLAR_ASSETS.*valid JSON array/],
+      [{ stellarAssets: "{}" }, /NEXT_PUBLIC_STELLAR_ASSETS.*JSON array/],
+      [{ stellarAssets: `USDC:${ISSUER_B},invalid-entry` }, /NEXT_PUBLIC_STELLAR_ASSETS entry 2.*CODE:ISSUER/],
+      [{ stellarAssets: '[{"code":"EURT","issuer":null}]' }, /NEXT_PUBLIC_STELLAR_ASSETS entry 1.*public key/],
+      [{ stellarAssets: `USDC:${ISSUER_A}` }, /NEXT_PUBLIC_STELLAR_ASSETS entry 1.*issuer on TESTNET/],
+    ] as const)("reports a correction for an invalid configuration", (override, expected) => {
+      const config = { ...emptyConfig, usdcIssuer: COUNTERFEIT_ISSUER, ...override };
+      const error = () => buildAssetRegistry(config);
+      expect(error).toThrow(expected);
+      expect(error).not.toThrow(new RegExp(`${COUNTERFEIT_ISSUER}|invalid-entry|invalid-issuer`));
     });
 
     it("formats labels: code for native/trusted, truncated issuer for untrusted", () => {
