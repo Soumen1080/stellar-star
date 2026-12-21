@@ -156,6 +156,11 @@ function Workspace({ token }: { token: string }) {
             <textarea className={input} value={draft.highlights?.join("\n") ?? ""}
               onChange={e => setDraft({ ...draft, highlights: e.target.value.split("\n") })} />
           </label>
+          <label className="block">Alternate spellings &amp; local names (one per line)
+            <textarea className={input} value={draft.aliases?.join("\n") ?? ""}
+              placeholder="e.g. Lisboa, Kyōto, Pink City"
+              onChange={e => setDraft({ ...draft, aliases: e.target.value.split("\n") })} />
+          </label>
           <label className="block">Cover path
             <input id="image" placeholder="/coast.jpg" className={input} value={draft.image} onChange={e => setDraft({ ...draft, image: e.target.value })} />
           </label>
