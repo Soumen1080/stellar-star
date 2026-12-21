@@ -614,10 +614,10 @@ function findRouteFiles(dir: string): string[] {
 const routes = findRouteFiles(path.join(APP_DIR, "api")).map((file) => {
   const route = "/" + path.relative(APP_DIR, path.dirname(file)).split(path.sep).join("/");
   const source = fs.readFileSync(file, "utf8");
-  const module = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
   const exported = new Set<string>();
   let wildcard = false;
-  for (const statement of module.statements) {
+  for (const statement of sourceFile.statements) {
     if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) {
       if (!statement.exportClause) wildcard = true;
       else if (ts.isNamedExports(statement.exportClause)) {
