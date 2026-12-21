@@ -59,6 +59,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify TypeScript lint configuration
+        run: |
+          npm ls eslint eslint-config-next @typescript-eslint/parser @typescript-eslint/eslint-plugin typescript
+          npm run lint:smoke
+
       - name: Enforce tenant isolation on real PostgreSQL
         env:
           PGPASSWORD: postgres
