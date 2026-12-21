@@ -7,6 +7,8 @@
   },
   "packageManager": "npm@10.8.2",
   "scripts": {
+    "check:runtime": "node scripts/check-runtime.mjs",
+    "preinstall": "npm run check:runtime",
     "ocr:assets": "node scripts/prepare-ocr-assets.mjs",
     "test:ocr:browser": "npm run ocr:assets && node scripts/smoke-receipt-ocr.mjs",
     "test:receipts:database": "node scripts/check-receipt-schema.mjs",
