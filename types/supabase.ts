@@ -11,7 +11,7 @@
  * silently resolves every query to `never`.
  */
 
-import type { CatalogDestination, CatalogPackage, CatalogDeparture } from "./catalog";
+import type { Action, Destination, Edition } from "@/lib/catalog/publishing";
 import type {
   HouseholdChoreCompletionRow,
   HouseholdChorePreferenceRow,
@@ -28,6 +28,15 @@ export type Json =
 
 /** Columns the database owns. Clients never send them on insert or update. */
 type ServerManaged = "id" | "created_at" | "updated_at" | "member_wallets";
+
+export type DestinationRevisionRow = {
+  slug: string;
+  revision: number;
+  action: Action;
+  content: Destination;
+  actor_wallet: string;
+  created_at: string;
+};
 
 export type UserRow = {
   id: string;
@@ -871,36 +880,11 @@ export type ReconciliationWorkerRunRow = {
 export type Database = {
   public: {
     Tables: {
-      catalog_destinations: {
-        Row: CatalogDestination;
-        Insert: Omit<CatalogDestination, "id" | "photo_urls" | "status"> &
-          Partial<Pick<CatalogDestination, "id" | "photo_urls" | "status">>;
-        Update: Partial<Omit<CatalogDestination, "id">>;
+      destination_revisions: {
+        Row: DestinationRevisionRow;
+        Insert: Omit<DestinationRevisionRow, "created_at">;
+        Update: never;
         Relationships: [];
-      };
-      catalog_packages: {
-        Row: CatalogPackage;
-        Insert: Omit<CatalogPackage, "id" | "status"> & Partial<Pick<CatalogPackage, "id" | "status">>;
-        Update: Partial<Omit<CatalogPackage, "id" | "destination_id">>;
-        Relationships: [{
-          foreignKeyName: "catalog_packages_destination_id_fkey";
-          columns: ["destination_id"];
-          isOneToOne: false;
-          referencedRelation: "catalog_destinations";
-          referencedColumns: ["id"];
-        }];
-      };
-      catalog_departures: {
-        Row: CatalogDeparture;
-        Insert: Omit<CatalogDeparture, "id" | "reserved_seats" | "status"> & Partial<Pick<CatalogDeparture, "status">>;
-        Update: Partial<Omit<CatalogDeparture, "id" | "package_id" | "reserved_seats">>;
-        Relationships: [{
-          foreignKeyName: "catalog_departures_package_id_fkey";
-          columns: ["package_id"];
-          isOneToOne: false;
-          referencedRelation: "catalog_packages";
-          referencedColumns: ["id"];
-        }];
       };
       users: {
         Row: UserRow;
@@ -1602,7 +1586,13 @@ export type Database = {
         Relationships: [];
       };
     };
-    Views: { [_ in never]: never };
+    Views: {
+      destination_heads: { Row: Edition; Relationships: [] };
+      published_destinations: {
+        Row: Pick<DestinationRevisionRow, "slug" | "revision" | "content">;
+        Relationships: [];
+      };
+    };
     Functions: {
       resolve_expense_dispute: {
         Args: { p_dispute_id: string; p_action: "upheld" | "dismissed" | "adjusted"; p_reason: string };

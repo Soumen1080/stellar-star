@@ -99,6 +99,7 @@ Client bundles built via Next.js dead-code eliminate all server-only modules. In
 | **SR-12** | `app/api/reminders/run/route.ts` | Scheduled payment reminder delivery | Gated by `Authorization: Bearer $CRON_SECRET` |
 | **SR-13** | `app/api/reminders/unsubscribe/route.ts` | One-click reminder unsubscribe | Signed, single-purpose unsubscribe capability; no session |
 | **SR-14** | `app/api/support/**` | Support console lookup, audit log and dual-control actions | Explicit staff credentials; dual control for actions |
+| **SR-15** | `app/api/manage/destinations` | Read drafts and append attributed revisions | Verified wallet in DESTINATION_EDITOR_WALLETS or DESTINATION_PUBLISHER_WALLETS. Only publishers can publish or archive. Anonymous readers see only the published_destinations view. |
 
 ---
 

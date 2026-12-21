@@ -472,3 +472,21 @@ export function resetMemoryAuditLogs(): void {
   memoryAudits.length = 0;
   memoryAnchors.length = 0;
 }
+
+/** Mirror release decisions in the privileged ledger without copying draft text.
+ * The append-only destination revision is the authoritative actor record. */
+export function auditDestinationRelease(
+  client: StellarStarClient,
+  event: { wallet: string; requestId: string; action: "publish" | "archive"; slug: string; revision: number },
+) {
+  return appendPrivilegedAudit({
+    actorWallet: event.wallet,
+    actorRole: "destination_publisher",
+    requestId: event.requestId,
+    action: `destination.${event.action}`,
+    decision: "execute",
+    targetType: "destination",
+    targetId: event.slug,
+    metadata: { revision: event.revision },
+  }, client);
+}

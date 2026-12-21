@@ -304,6 +304,12 @@ export const ROUTE_AUTHORIZATION_CATALOG: RouteAuthorizationMetadata[] = [
 
   // ─── 3. STAFF / OPERATOR ROUTES ─────────────────────────────────────────────
   {
+    path: "/api/manage/destinations",
+    methods: ["GET", "POST"],
+    authCategory: "staff",
+    description: "Destination drafts and publisher-only releases using verified staff wallets",
+  },
+  {
     path: "/api/support/lookup",
     methods: ["GET", "POST"],
     authCategory: "staff",

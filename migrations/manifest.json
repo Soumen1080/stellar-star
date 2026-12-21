@@ -547,13 +547,13 @@
     },
     {
       "sequence": 55,
-      "id": "0033_destination_catalog",
-      "version": "0033",
-      "filename": "0033_destination_catalog.sql",
-      "name": "0033_destination_catalog",
-      "checksum": "5a6558d3f3a1184d",
-      "sha256": "5a6558d3f3a1184d30d1ea226e145ffd4274c377290d037d887aabde567b7c96",
-      "description": "Public destination catalog, dated departures and private booking snapshots (#552)"
+      "id": "0034_destination_publishing",
+      "version": "0034",
+      "filename": "0034_destination_publishing.sql",
+      "name": "0034_destination_publishing",
+      "checksum": "5d9e838406919d6b",
+      "sha256": "5d9e838406919d6bf272a98121c89d7b81087a2a93874659306a498078076761",
+      "description": "Staff drafts and public destination releases (#554)"
     }
   ]
 }
