@@ -145,6 +145,17 @@ function Workspace({ token }: { token: string }) {
           <label className="block">Summary
             <textarea id="summary" rows={4} className={input} value={draft.summary} onChange={e => setDraft({ ...draft, summary: e.target.value })} />
           </label>
+          {(["location", "season", "practical"] as const).map(key => (
+            <label key={key} className="block">
+              {{ location: "Location", season: "Travel season", practical: "Practical information" }[key]}
+              <input className={input} value={draft[key] ?? ""} maxLength={5000}
+                onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
+            </label>
+          ))}
+          <label className="block">Highlights (one per line)
+            <textarea className={input} value={draft.highlights?.join("\n") ?? ""}
+              onChange={e => setDraft({ ...draft, highlights: e.target.value.split("\n") })} />
+          </label>
           <label className="block">Cover path
             <input id="image" placeholder="/coast.jpg" className={input} value={draft.image} onChange={e => setDraft({ ...draft, image: e.target.value })} />
           </label>
@@ -223,6 +234,8 @@ function Comparison({ title, content }: { title: string; content: Destination })
     <div className="min-w-0 space-y-2 whitespace-pre-wrap rounded-xl bg-white p-4 text-sm [overflow-wrap:anywhere]">
       <h3 className="font-bold">{title}</h3>
       <p>{content.name}</p><p>{content.summary}</p>
+      <p>{content.location} {content.season}</p>
+      <p>{content.highlights?.join(" · ")}</p><p>{content.practical}</p>
       <p>Cover · {content.image}</p><p>Description · {content.imageAlt}</p>
       {content.packages.map((pkg, i) => (
         <div key={i}>

@@ -1587,6 +1587,7 @@ export type Database = {
       };
     };
     Views: {
+      destination_links: { Row: { slug: string; content: Destination | null }; Relationships: [] };
       destination_heads: { Row: Edition; Relationships: [] };
       published_destinations: {
         Row: Pick<DestinationRevisionRow, "slug" | "revision" | "content">;
