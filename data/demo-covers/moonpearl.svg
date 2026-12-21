@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="A palm tree, sailboat and pink sands at Moonpearl Cove">
+  <defs><linearGradient id="water" x2="0" y2="1"><stop stop-color="#097992"/><stop offset="1" stop-color="#73e2c4"/></linearGradient></defs>
+  <path fill="#ffbc9a" d="M0 0h640v360H0z"/>
+  <circle cx="415" cy="129" r="83" fill="#fff1b6"/>
+  <path d="M0 148q157-80 277 16h192q130-78 171-62v104H0z" fill="#447e7a"/>
+  <path fill="url(#water)" d="M0 163h640v197H0z"/>
+  <path d="M0 239c230-49 320 133 640 32v89H0z" fill="#ffceaf" stroke="#fff4cf" stroke-width="9"/>
+  <path d="M329 179h120m-58 12h85m-106 12h60" stroke="#bfead7" stroke-width="4"/>
+  <path fill="#fff4d6" d="M501 232v-73l-54 73zm8 0v-57l30 57z"/>
+  <path fill="#a64143" d="M442 238h103l-16 13h-76z"/>
+  <path d="M53 290Q164 212 171 73" stroke="#704346" stroke-width="21" fill="none"/>
+  <path fill="#174c50" d="M171 74Q105-19 0 40q93-7 142 39Q43 44 10 147q65-64 144-51-40 31-9 100 9-69 36-97 53-3 95 61-1-70-74-82 47-24 140 1-75-76-153-20Q198 22 248 0h-48z"/>
+</svg>
