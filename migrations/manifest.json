@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 59,
+  "totalMigrations": 60,
   "migrations": [
     {
       "sequence": 1,
@@ -594,6 +594,16 @@
       "checksum": "e2bbcd0a69a49cb0",
       "sha256": "e2bbcd0a69a49cb054dcbc48ece25f12db0705f2dadca1469e525ed9d96cd7ee",
       "description": "Immutable server quotes"
+    },
+    {
+      "sequence": 60,
+      "id": "0037_managed_bookings",
+      "version": "0037",
+      "filename": "0037_managed_bookings.sql",
+      "name": "0037_managed_bookings",
+      "checksum": "3401bf3a75e038bd",
+      "sha256": "3401bf3a75e038bd06ca78954cd77fcee93856a911bbdc4fb80b566d4c56b0a2",
+      "description": "Managed booking transitions and event history"
     }
   ]
 }
