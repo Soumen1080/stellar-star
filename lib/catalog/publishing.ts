@@ -4,6 +4,7 @@ export type Destination = {
   photos?: Photo[];
   coverCredit?: string;
   location?: string;
+  aliases?: string[];
   season?: string;
   practical?: string;
   highlights?: string[];
@@ -52,11 +53,16 @@ export function readDraft(value: unknown): Destination | null {
     if (!text(field)) return null;
     if (field.trim()) result[key] = field;
   }
-  const { highlights } = value as Destination;
+  const { highlights, aliases } = value as Destination;
   if (highlights !== undefined) {
     if (!Array.isArray(highlights) || highlights.length > 50 || !highlights.every(text)) return null;
     const items = highlights.map(item => item.trim()).filter(Boolean);
     if (items.length) result.highlights = items;
+  }
+  if (aliases !== undefined) {
+    if (!Array.isArray(aliases) || aliases.length > 30 || !aliases.every(a => typeof a === "string" && a.length <= 120)) return null;
+    const items = aliases.map(item => item.trim().replace(/\s+/g, " ")).filter(Boolean);
+    if (items.length) result.aliases = items;
   }
   const { photos, coverCredit } = value as Destination;
   if (coverCredit !== undefined) {
