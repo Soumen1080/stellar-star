@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 58,
+  "totalMigrations": 59,
   "migrations": [
     {
       "sequence": 1,
@@ -584,6 +584,16 @@
       "checksum": "bea9a7e02dfa3f9f",
       "sha256": "bea9a7e02dfa3f9f661197637f5aa82b64c41abec78bbb70c97699981da091b4",
       "description": "Versioned booking pricing and operator history"
+    },
+    {
+      "sequence": 59,
+      "id": "0036_quote_storage",
+      "version": "0036",
+      "filename": "0036_quote_storage.sql",
+      "name": "0036_quote_storage",
+      "checksum": "e2bbcd0a69a49cb0",
+      "sha256": "e2bbcd0a69a49cb054dcbc48ece25f12db0705f2dadca1469e525ed9d96cd7ee",
+      "description": "Immutable server quotes"
     }
   ]
 }

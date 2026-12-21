@@ -1597,6 +1597,7 @@ export type Database = {
       };
     };
     Functions: {
+      save_booking_quote: { Args: { wallet: string; offer: Json }; Returns: boolean };
       change_price: { Args: { input: Json; actor_wallet: string }; Returns: Json };
       resolve_expense_dispute: {
         Args: { p_dispute_id: string; p_action: "upheld" | "dismissed" | "adjusted"; p_reason: string };

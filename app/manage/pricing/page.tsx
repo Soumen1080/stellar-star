@@ -74,6 +74,20 @@ export default function Pricing() {
         <label>Management fee <select value={terms.kind} onChange={e => setTerms({ ...terms, kind: e.target.value as Terms["kind"] })}>
           <option value="flat">Flat per booking</option><option value="percent">% of subtotal</option>
         </select> <input aria-label="Fee amount" required value={terms.fee} onChange={e => setTerms({ ...terms, fee: e.target.value })} /></label>
+        <label>Cancellation terms <input required value={terms.cancellation ?? ""}
+          onChange={e => setTerms({ ...terms, cancellation: e.target.value })} /></label>
+        {terms.charges?.map((c, i) => {
+          const edit = (patch: Partial<typeof c>) => setTerms({ ...terms,
+            charges: terms.charges?.map((item, j) => i === j ? { ...item, ...patch } : item) });
+          return <div key={i}>
+            <input required aria-label="Charge name" value={c.label} onChange={e => edit({ label: e.target.value })} />
+            <input required aria-label="Amount per booking" value={c.amount} onChange={e => edit({ amount: e.target.value })} />
+            <label><input type="checkbox" checked={c.mandatory} onChange={e => edit({ mandatory: e.target.checked })} /> Mandatory</label>
+            <button type="button" onClick={() => setTerms({ ...terms, charges: terms.charges?.filter((_, j) => i !== j) })}>Remove</button>
+          </div>;
+        })}
+        <button type="button" onClick={() => setTerms({ ...terms, charges: [...terms.charges ?? [],
+          { label: "", amount: "", mandatory: false }] })}>Add charge per booking</button>
         <output>Before extras and charges · {preview(terms)}</output>
         <button disabled={!reason.trim()}>Save draft</button>
       </form>
