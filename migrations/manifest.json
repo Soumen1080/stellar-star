@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 60,
+  "totalMigrations": 59,
   "migrations": [
     {
       "sequence": 1,
@@ -577,33 +577,23 @@
     },
     {
       "sequence": 58,
-      "id": "0036_booking_pricing",
-      "version": "0036",
-      "filename": "0036_booking_pricing.sql",
-      "name": "0036_booking_pricing",
-      "checksum": "bea9a7e02dfa3f9f",
-      "sha256": "bea9a7e02dfa3f9f661197637f5aa82b64c41abec78bbb70c97699981da091b4",
-      "description": "Versioned booking pricing and operator history"
+      "id": "0034_catalog_media",
+      "version": "0034",
+      "filename": "0034_catalog_media.sql",
+      "name": "0034_catalog_media",
+      "checksum": "f9939f120392b013",
+      "sha256": "f9939f120392b013b59e6ba3516fdb435a1c5e8360ffba09f9ded5802e21e752",
+      "description": "Catalog media assets, metadata stripping, responsive variants, and destination galleries (#555)"
     },
     {
       "sequence": 59,
-      "id": "0036_quote_storage",
-      "version": "0036",
-      "filename": "0036_quote_storage.sql",
-      "name": "0036_quote_storage",
-      "checksum": "e2bbcd0a69a49cb0",
-      "sha256": "e2bbcd0a69a49cb054dcbc48ece25f12db0705f2dadca1469e525ed9d96cd7ee",
-      "description": "Immutable server quotes"
-    },
-    {
-      "sequence": 60,
-      "id": "0037_managed_bookings",
-      "version": "0037",
-      "filename": "0037_managed_bookings.sql",
-      "name": "0037_managed_bookings",
-      "checksum": "3401bf3a75e038bd",
-      "sha256": "3401bf3a75e038bd06ca78954cd77fcee93856a911bbdc4fb80b566d4c56b0a2",
-      "description": "Managed booking transitions and event history"
+      "id": "0035_destination_search",
+      "version": "0035",
+      "filename": "0035_destination_search.sql",
+      "name": "0035_destination_search",
+      "checksum": "306151f523591307",
+      "sha256": "306151f5235913073d615cf7083f992a66682959525bca0c218a92c456e8fac9",
+      "description": "Destination search normalization, editorial aliases, and published-only search index (#558)"
     }
   ]
 }
