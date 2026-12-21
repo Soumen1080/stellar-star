@@ -343,21 +343,47 @@ idempotent. See [Multi-asset pool design](docs/DESIGN_MULTI_ASSET_POOL.md).
 
 | Requirement | Version |
 |-------------|---------|
-| Node.js | 18+ |
-| npm | 9+ |
+| Node.js | Exact release in `.nvmrc` |
+| npm | Exact version in `package.json#packageManager` |
 | Rust toolchain | Latest (for contract work) |
 | Stellar CLI | Latest (for contract deploy) |
 | Freighter wallet | Set to **Testnet** |
 
 ### Install and Run
 
-```bash
-# 1. Install dependencies
-npm install
+From the repository root, select the same Node.js release and npm version as CI.
 
-# 2. Start the dev server
-npm run dev
+**Unix shell with nvm**
+
+```bash
+nvm install && nvm use
+npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+npm run check:runtime && npm ci
 ```
+
+**PowerShell with nvm-windows**
+
+```powershell
+$nodeVersion = (Get-Content .nvmrc -Raw).Trim()
+nvm install $nodeVersion
+nvm use $nodeVersion
+npm.cmd install --global --ignore-scripts (node -p 'require("./package.json").packageManager')
+npm.cmd run check:runtime
+if ($LASTEXITCODE -eq 0) { npm.cmd ci }
+```
+
+The runtime check prints both resolved versions. From a clean checkout, the
+locked installation can be verified with a representative suite and build
+after filling in the local environment described below.
+
+```bash
+npm test -- --runInBand __tests__/stellar/assets.test.ts
+npm run build
+git diff --exit-code -- package-lock.json
+```
+
+Start the development server with `npm run dev`. In PowerShell, use
+`npm.cmd` if your execution policy blocks the `npm.ps1` shim.
 
 > Open [http://localhost:3000](http://localhost:3000) in your browser.
 

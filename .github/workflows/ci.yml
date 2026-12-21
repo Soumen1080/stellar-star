@@ -43,11 +43,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
+
+      - &verify-runtime
+        name: Select and verify npm
+        run: |
+          npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+          npm run check:runtime
 
       - name: Install dependencies
         run: npm ci
@@ -129,11 +136,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
+      - *setup-node
+      - *verify-runtime
 
       - name: Install dependencies
         run: npm ci
@@ -156,7 +160,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
+
+      - *verify-runtime
 
       # Without a cache every run recompiles the whole soroban-sdk dependency
       # tree from scratch, which dominates this job's runtime.
@@ -210,11 +216,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
+      - *setup-node
+      - *verify-runtime
 
       - name: Run the one-shot installer on a blank PostgreSQL database
         shell: bash
@@ -263,11 +266,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
+      - *setup-node
+      - *verify-runtime
 
       - name: Install dependencies
         run: npm ci
@@ -325,11 +325,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
+      - *setup-node
+      - *verify-runtime
 
       - name: Install dependencies
         run: npm ci
