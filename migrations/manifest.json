@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 57,
+  "totalMigrations": 58,
   "migrations": [
     {
       "sequence": 1,
@@ -574,6 +574,16 @@
       "checksum": "3234bbb337b6769c",
       "sha256": "3234bbb337b6769c94d3ba2b9fcc5951c1b9975f9ef248e80c29ef0795448ca5",
       "description": "Published departure inventory"
+    },
+    {
+      "sequence": 58,
+      "id": "0036_booking_pricing",
+      "version": "0036",
+      "filename": "0036_booking_pricing.sql",
+      "name": "0036_booking_pricing",
+      "checksum": "bea9a7e02dfa3f9f",
+      "sha256": "bea9a7e02dfa3f9f661197637f5aa82b64c41abec78bbb70c97699981da091b4",
+      "description": "Versioned booking pricing and operator history"
     }
   ]
 }

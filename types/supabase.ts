@@ -880,6 +880,7 @@ export type ReconciliationWorkerRunRow = {
 export type Database = {
   public: {
     Tables: {
+      booking_prices: { Row: import("@/lib/bookings/feeRules").Rule; Insert: never; Update: never; Relationships: [] };
       destination_revisions: {
         Row: DestinationRevisionRow;
         Insert: Omit<DestinationRevisionRow, "created_at">;
@@ -1595,6 +1596,7 @@ export type Database = {
       };
     };
     Functions: {
+      change_price: { Args: { input: Json; actor_wallet: string }; Returns: Json };
       resolve_expense_dispute: {
         Args: { p_dispute_id: string; p_action: "upheld" | "dismissed" | "adjusted"; p_reason: string };
         Returns: undefined;
