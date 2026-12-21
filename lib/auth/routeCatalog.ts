@@ -22,6 +22,18 @@ export const ROUTE_AUTHORIZATION_CATALOG: RouteAuthorizationMetadata[] = [
     description: "System health check and operational status",
   },
   {
+    path: "/api/destinations/search",
+    methods: ["GET"],
+    authCategory: "public",
+    description: "Public accent-normalized destination search over published places (#558)",
+  },
+  {
+    path: "/api/destinations/suggestions",
+    methods: ["GET"],
+    authCategory: "public",
+    description: "Public autocomplete suggestions for published destinations (#558)",
+  },
+  {
     path: "/api/csp/report",
     methods: ["GET", "POST"],
     authCategory: "public",
