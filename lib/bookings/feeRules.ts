@@ -1,6 +1,12 @@
+import { divideBigInt } from "../money/rounding";
+
 export const precision = { XLM: 7, USD: 2, EUR: 2, INR: 2 } as const;
 export type Currency = keyof typeof precision;
-export type Terms = { currency: Currency; base: string; kind: "flat" | "percent"; fee: string };
+export type Charge = { label: string; amount: string; mandatory: boolean };
+export type Terms = {
+  currency: Currency; base: string; kind: "flat" | "percent"; fee: string;
+  charges?: Charge[]; cancellation?: string;
+};
 export type Rule = {
   id: string; package_id: string; starts_at: string; ends_at: string; zone: string;
   terms: Terms; state: "draft" | "active" | "retired";
@@ -28,7 +34,7 @@ export function calculate(t: Terms, party: number, extras = 0n, mandatory = 0n) 
   const rate = units(t.fee, t.kind === "flat" ? t.currency : "USD");
   if (!base || (t.kind === "percent" && rate > 10000n)) throw new Error("Check price and percentage.");
   const subtotal = base + extras;
-  const fee = t.kind === "flat" ? rate : (subtotal * rate + 5000n) / 10000n;
+  const fee = t.kind === "flat" ? rate : divideBigInt(subtotal * rate, 10000n, "half_up");
   return { base, subtotal, fee, total: subtotal + fee + mandatory };
 }
 

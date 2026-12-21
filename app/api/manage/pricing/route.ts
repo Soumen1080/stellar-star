@@ -1,5 +1,5 @@
 import { parseJsonBody } from "@/lib/api/bodyLimits";
-import { calculate, type Terms } from "@/lib/bookings/feeRules";
+import { calculate, units, type Terms } from "@/lib/bookings/feeRules";
 import { destinationStaff } from "@/lib/catalog/staff";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 
@@ -31,6 +31,11 @@ export async function POST(request: Request) {
   if (input.action === "draft") {
     try {
       calculate(input.terms, 1);
+      const charges = input.terms.charges ?? [];
+      if (!Array.isArray(charges) || new Set(charges.map(c => c.label)).size !== charges.length ||
+          charges.some(c => typeof c.label !== "string" || !c.label.trim() || typeof c.mandatory !== "boolean") ||
+          typeof input.terms.cancellation !== "string" || !input.terms.cancellation.trim()) throw new Error();
+      for (const charge of charges) units(charge.amount, input.terms.currency);
       if (typeof input.zone !== "string" || !/^\d{4}-\d\d-\d\d$/.test(input.start) ||
           !/^\d{4}-\d\d-\d\d$/.test(input.end) || input.start >= input.end) throw new Error();
       new Intl.DateTimeFormat("en", { timeZone: input.zone });

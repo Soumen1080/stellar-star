@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { QuoteReview } from "./QuoteReview";
 import { availability, deadline, nearby, type Departure } from "@/lib/catalog/availability";
 
 export function DeparturePicker({ slug }: { slug: string }) {
@@ -77,5 +78,7 @@ export function DeparturePicker({ slug }: { slug: string }) {
         Party 1–{d.capacity} · {ready && `${d.remaining} places left · `}{state}
       </button>;
     })}
+    {current && <QuoteReview key={current.id + size} date={current} party={party} now={now}
+      enabled={ready && reason === "Available"} />}
   </section>;
 }
