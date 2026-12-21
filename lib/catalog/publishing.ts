@@ -1,5 +1,8 @@
 export type DayPackage = { name: string; duration: string; days: string[] };
+export type Photo = { src: string; caption: string; credit: string };
 export type Destination = {
+  photos?: Photo[];
+  coverCredit?: string;
   location?: string;
   season?: string;
   practical?: string;
@@ -53,6 +56,19 @@ export function readDraft(value: unknown): Destination | null {
     const items = highlights.map(item => item.trim()).filter(Boolean);
     if (items.length) result.highlights = items;
   }
+  const { photos, coverCredit } = value as Destination;
+  if (coverCredit !== undefined) {
+    if (!text(coverCredit) || coverCredit.length > 100) return null;
+    result.coverCredit = coverCredit.trim();
+  }
+  if (photos !== undefined) {
+    if (!Array.isArray(photos) || photos.length > 20) return null;
+    result.photos = [];
+    for (const photo of photos) {
+      if (!photo || ![photo.src, photo.caption, photo.credit].every(text) || photo.credit.length > 100) return null;
+      result.photos.push({ src: photo.src, caption: photo.caption, credit: photo.credit });
+    }
+  }
   return result;
 }
 
@@ -69,6 +85,12 @@ export function publicationErrors(draft: Destination) {
   requireField(!!draft.summary.trim(), "summary", "Write a summary.");
   requireField(validImage(draft.image), "image", "Enter a local cover path such as /coast.jpg.");
   requireField(!!draft.imageAlt.trim(), "imageAlt", "Describe the cover image.");
+  const paths = new Set([draft.image]);
+  draft.photos?.forEach(({ src, caption, credit }, i) => {
+    requireField(validImage(src) && !paths.has(src) && !!caption.trim() && !!credit.trim(),
+      `photo-${i}`, `Photo ${i + 1} needs a unique local image, caption and credit.`);
+    paths.add(src);
+  });
   requireField(draft.packages.length > 0, "add-package", "Add a package.");
   draft.packages.forEach((pkg, i) => {
     const label = `Package ${i + 1}`;

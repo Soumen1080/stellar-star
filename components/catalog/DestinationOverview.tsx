@@ -1,5 +1,5 @@
 import type { Guide } from "@/lib/catalog/guides";
-import Image from "next/image";
+import DestinationGallery from "./DestinationGallery";
 
 export default function DestinationOverview({ place }: { place: Guide }) {
   return (
@@ -10,8 +10,10 @@ export default function DestinationOverview({ place }: { place: Guide }) {
         <a href="#itinerary">Itinerary</a>
         <a href="#booking">Booking</a>
       </nav>
-      <Image priority src={place.image} alt={place.imageAlt} width={1200} height={600}
-        className="max-h-[55vh] w-full rounded-3xl object-cover" />
+      <DestinationGallery photos={[
+        { src: place.image, caption: place.imageAlt, credit: place.coverCredit || "Unavailable" },
+        ...(place.photos ?? []),
+      ]} />
       <dl className="grid gap-6 rounded-3xl bg-white p-6 sm:grid-cols-2">
         {[
           ["Location", place.location ?? place.name],
