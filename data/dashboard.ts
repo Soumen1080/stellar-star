@@ -1,4 +1,4 @@
-import { Contact, Map, QrCode, ReceiptText, Zap } from "lucide-react";
+import { Compass, Contact, Map, QrCode, ReceiptText, Zap } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export interface DashboardFeature {
@@ -9,7 +9,7 @@ export interface DashboardFeature {
   badge: string;
 }
 
-export function getDashboardFeatures(expenseCount: number, tripCount: number): DashboardFeature[] {
+export function getDashboardFeatures(expenseCount: number, tripCount: number, t: (key: string) => string): DashboardFeature[] {
   return [
     {
       icon: ReceiptText,
@@ -33,9 +33,16 @@ export function getDashboardFeatures(expenseCount: number, tripCount: number): D
       badge: "Live",
     },
     {
+      icon: Compass,
+      title: t("nav.tripsView"),
+      desc: t("guide.browse"),
+      href: "/trips-view",
+      badge: "🌍",
+    },
+    {
       icon: Map,
-      title: "Trip Mode",
-      desc: "Group expenses & settle as a team.",
+      title: t("trips.myTrips"),
+      desc: t("guide.organize"),
       href: "/trips",
       badge: `${tripCount}`,
     },
