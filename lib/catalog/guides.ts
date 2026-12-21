@@ -1,11 +1,6 @@
 import type { Destination } from "./publishing";
 
-export type Guide = Destination & {
-  location?: string;
-  season?: string;
-  practical?: string;
-  highlights?: string[];
-};
+export type Guide = Destination;
 
 // Editorial releases for the original Trips View cards.
 export const guides = new Map<string, Guide>([

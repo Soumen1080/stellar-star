@@ -54,7 +54,7 @@ export default async function DestinationPage({ params, searchParams }: Props) {
               <h2 className="text-2xl font-bold">Package itineraries</h2>
               {place.packages.map((pkg, i) => (
                 <article key={i} className="rounded-2xl bg-white p-5">
-                  <h3 className="font-bold">{pkg.name} · {pkg.duration} days</h3>
+                  <h3 className="font-bold">{pkg.name} · {pkg.duration} {pkg.duration === "1" ? "day" : "days"}</h3>
                   {pkg.days.map((day, j) => <p key={j}>Day {j + 1} · {day}</p>)}
                 </article>
               ))}

@@ -1,5 +1,9 @@
 export type DayPackage = { name: string; duration: string; days: string[] };
 export type Destination = {
+  location?: string;
+  season?: string;
+  practical?: string;
+  highlights?: string[];
   name: string;
   summary: string;
   image: string;
@@ -36,7 +40,20 @@ export function readDraft(value: unknown): Destination | null {
       || pkg.days.length > 90 || !pkg.days.every(text)) return null;
     clean.push({ name: pkg.name, duration: pkg.duration, days: pkg.days });
   }
-  return { name, summary, image, imageAlt, packages: clean };
+  const result: Destination = { name, summary, image, imageAlt, packages: clean };
+  for (const key of ["location", "season", "practical"] as const) {
+    const field = (value as Destination)[key];
+    if (field === undefined) continue;
+    if (!text(field)) return null;
+    if (field.trim()) result[key] = field;
+  }
+  const { highlights } = value as Destination;
+  if (highlights !== undefined) {
+    if (!Array.isArray(highlights) || highlights.length > 50 || !highlights.every(text)) return null;
+    const items = highlights.map(item => item.trim()).filter(Boolean);
+    if (items.length) result.highlights = items;
+  }
+  return result;
 }
 
 export function validImage(path: string) {
