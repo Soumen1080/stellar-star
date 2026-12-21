@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { generateTripMetadata } from "./page";
+import { generateTripMetadata } from "./metadata";
 
 export async function generateMetadata({
   params,

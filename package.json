@@ -32,6 +32,7 @@
     "contract:govern": "node scripts/govern-soroban-release.mjs verify",
     "config:validate": "node scripts/validate-config.js",
     "db:check": "node scripts/check-supabase.mjs",
+    "seed:catalog": "tsx scripts/seed-trip-catalog.ts",
     "db:migrate": "node scripts/migrate.mjs",
     "db:status": "node scripts/migrate.mjs --status",
     "db:types:generate": "node scripts/generate-database-types.mjs",

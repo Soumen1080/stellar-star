@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="A red train crossing a high viaduct between vineyard hills">
+  <defs>
+    <pattern id="arches" width="110" height="180" patternUnits="userSpaceOnUse" y="177"><path d="M0 0h110v180H99V72a44 44 0 0 0-88 0v108H0z" fill="#814437"/></pattern>
+    <g id="car"><rect width="99" height="45" rx="7" fill="#b5372a"/><path d="M0 33h99" stroke="#ffcc5e" stroke-width="6"/><path d="M11 15h77" stroke="#ffe9ae" stroke-width="14" stroke-dasharray="13 8"/></g>
+  </defs>
+  <path fill="#fae4ba" d="M0 0h640v360H0z"/>
+  <circle cx="160" cy="84" r="56" fill="#e99346"/>
+  <path d="M0 145Q136 46 327 153 548 21 640 81v279H0z" fill="#cc9852"/>
+  <path d="M0 140Q223 160 330 229 502 154 640 119v241H0z" fill="#7a8349"/>
+  <path d="M0 182h640v178H0z" fill="url(#arches)"/>
+  <path d="M0 178h640" stroke="#522e2d" stroke-width="12"/>
+  <use href="#car" x="146" y="127"/><use href="#car" x="249" y="127"/><use href="#car" x="352" y="127"/>
+  <path d="M456 172v-45h31l44 31v14z" fill="#b5372a"/>
+  <path fill="#304f40" d="M0 226q250 22 451 134H0zm640 0q-149 76-358 134h358z"/>
+</svg>

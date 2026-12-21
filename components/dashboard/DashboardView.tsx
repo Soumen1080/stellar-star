@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "@/context/LocaleContext";
 import Link from "next/link";
 import { Map, Plus } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -17,11 +18,12 @@ import { getDashboardFeatures } from "@/data/dashboard";
 import { Spinner } from "@/components/ui/Spinner";
 
 export function DashboardView() {
+  const { t } = useLocale();
   const { publicKey } = useWallet();
   const { user } = useAuth();
   const { expenses, isLoading: expensesLoading, isOffline: expensesOffline } = useExpense();
   const { trips, isLoading: tripsLoading, isOffline: tripsOffline } = useTrip();
-  const features = getDashboardFeatures(expenses.length, trips.length);
+  const features = getDashboardFeatures(expenses.length, trips.length, t);
 
   const isLoading = expensesLoading || tripsLoading;
   const isOffline = expensesOffline || tripsOffline;
@@ -74,7 +76,7 @@ export function DashboardView() {
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#E5E5E5] text-[#555] text-sm font-bold hover:bg-[#F0F0F0] transition-all"
               >
                 <Map size={14} />
-                View Trips
+                {t("trips.myTrips")}
               </Link>
             </div>
           </>

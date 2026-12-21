@@ -1,6 +1,7 @@
 "use client";
 import { DemoButton } from "@/components/auth/DevelopmentDemo";
 
+import { useLocale } from "@/context/LocaleContext";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowLeft, Clock, Layers, Shield, Zap } from "lucide-react";
@@ -13,6 +14,7 @@ const walletBenefits = [
 ];
 
 export function ConnectPrompt() {
+  const { t } = useLocale();
   return (
     <div className="min-h-screen bg-[#F6F6F6] flex flex-col">
       <nav className="flex items-center justify-between px-6 py-4 border-b border-[#E5E5E5] bg-white">
@@ -33,6 +35,9 @@ export function ConnectPrompt() {
         </Link>
       </nav>
 
+      <Link href="/trips-view" className="mx-auto mt-6 px-4 text-center text-sm text-teal-800 hover:underline">
+        <strong>{t("nav.tripsView")}</strong> · {t("guide.browse")}
+      </Link>
       <div className="flex-1 flex items-center justify-center px-4 py-12">
         <motion.div
           initial={{ opacity: 0, y: 24, scale: 0.97 }}

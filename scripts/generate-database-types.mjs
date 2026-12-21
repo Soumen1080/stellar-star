@@ -187,6 +187,7 @@ async function inspectDisposableSchema() {
 export async function validateDatabaseTypes() {
   const schema = await inspectDisposableSchema();
   const typesContent = fs.readFileSync(TYPES_FILE, "utf8");
+  const rowTypes = typesContent + "\n" + fs.readFileSync(path.join(ROOT, "types/catalog.ts"), "utf8");
 
   const errors = [];
   const warnings = [];
@@ -237,7 +238,7 @@ export async function validateDatabaseTypes() {
       );
       rowBlock = inlineMatch ? inlineMatch[1] : "";
     } else {
-      const typeDefMatch = typesContent.match(
+      const typeDefMatch = rowTypes.match(
         new RegExp(`export\\s+type\\s+${rowType}\\s*=\\s*\\{([\\s\\S]*?)\\};`, "m")
       );
       rowBlock = typeDefMatch ? typeDefMatch[1] : "";

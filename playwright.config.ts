@@ -84,6 +84,7 @@ export default defineConfig({
         "**/authenticated-flows.spec.ts",
         "**/demo-trips.spec.ts",
         "**/demo-boundaries.spec.ts",
+        "**/trips-view.spec.ts",
       ],
     },
     {
