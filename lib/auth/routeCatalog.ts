@@ -10,6 +10,10 @@
 import type { RouteAuthorizationMetadata } from "@/types/authContract";
 
 export const ROUTE_AUTHORIZATION_CATALOG: RouteAuthorizationMetadata[] = [
+  { path: "/api/bookings", methods: ["GET", "POST"], authCategory: "wallet_or_staff" },
+  { path: "/api/destinations/[slug]/departures", methods: ["GET"], authCategory: "public" },
+  { path: "/api/manage/pricing", methods: ["GET", "POST"], authCategory: "staff" },
+  { path: "/api/bookings/quote", methods: ["POST"], authCategory: "wallet" },
   // ─── 1. PUBLIC ROUTES ───────────────────────────────────────────────────────
   {
     path: "/api/status",
