@@ -1,6 +1,9 @@
-import type { Destination } from "./publishing";
+import type { Destination, DayPackage } from "./publishing";
+import type { PackagePlan } from "../../types/catalog";
+import { coastalRoutes, jaipur, kyoto } from "./routes";
 
-export type Guide = Destination;
+export type GuidePackage = DayPackage & { plan?: PackagePlan };
+export type Guide = Omit<Destination, "packages"> & { packages: GuidePackage[] };
 
 // Editorial releases for the original Trips View cards.
 export const guides = new Map<string, Guide>([
@@ -16,7 +19,7 @@ export const guides = new Map<string, Guide>([
     highlights: ["Arashiyama bamboo grove", "Togetsukyo Bridge", "Riverside sunset"],
     season: "March to May or October to November",
     practical: "Meet outside Saga-Arashiyama Station. Bring walking shoes and cash for lunch.",
-    packages: [{ name: "Riverside walk", duration: "1", days: ["Explore the bamboo grove, lunch by the bridge and walk the riverbank at sunset."] }],
+    packages: [kyoto],
   }],
   ["lisbon", {
     name: "Lisbon", location: "Tagus estuary, Portugal",
@@ -26,7 +29,7 @@ export const guides = new Map<string, Guide>([
     highlights: ["Belém Tower", "Alfama", "Atlantic coast"],
     season: "April to June or September to October",
     practical: "Meet at the Belém Tower gardens. Pack a windbreaker for the coast and shoes with grip for the cobbles.",
-    packages: [{ name: "City and coast", duration: "2", days: ["Ride from Belém to Alfama after a pastry stop.", "Take the coastal train to Cascais and walk the promenade."] }],
+    packages: coastalRoutes,
   }],
   ["jaipur", {
     name: "Jaipur", location: "Rajasthan, India",
@@ -36,6 +39,6 @@ export const guides = new Map<string, Guide>([
     highlights: ["Amber Fort", "City Palace", "Johari Bazaar"],
     season: "October to March",
     practical: "Meet at the Amber Fort ticket office. Carry water and allow time for the uphill approach.",
-    packages: [{ name: "Palaces and markets", duration: "1", days: ["Visit Amber Fort, tour City Palace after lunch and browse Johari Bazaar."] }],
+    packages: [jaipur],
   }],
 ]);

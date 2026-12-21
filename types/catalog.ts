@@ -4,6 +4,27 @@ export type DepartureStatus = "open" | "closed" | "archived";
 
 /** ISO calendar date at the destination, with no time or offset. */
 export type TravelDate = `${number}-${number}-${number}`;
+
+export type RouteDay = {
+  stops: string[];
+  travel: string;
+  accommodation: string;
+  meals: string;
+  intensity: "Easy" | "Moderate" | "Strenuous";
+  access: string;
+  alerts?: ("Early start" | "Long walk" | "Overnight transfer")[];
+  optional?: { name: string; priceMinor: number };
+};
+
+export type PackagePlan = {
+  live?: boolean;
+  transport: string;
+  mealPlan: string;
+  priceMinor: number;
+  currency: string;
+  departures: { date: TravelDate; seats: number }[];
+  days: RouteDay[];
+};
 /** ISO timestamp with an offset, as returned by PostgREST. */
 export type BookingDeadline = `${TravelDate}T${string}`;
 

@@ -12,6 +12,7 @@
  */
 
 import type { Action, Destination, Edition } from "@/lib/catalog/publishing";
+import type { CatalogDestination, CatalogPackage, CatalogDeparture } from "./catalog";
 import type {
   HouseholdChoreCompletionRow,
   HouseholdChorePreferenceRow,
@@ -880,6 +881,9 @@ export type ReconciliationWorkerRunRow = {
 export type Database = {
   public: {
     Tables: {
+      catalog_destinations: { Row: CatalogDestination; Insert: never; Update: never; Relationships: [] };
+      catalog_packages: { Row: CatalogPackage; Insert: never; Update: never; Relationships: [] };
+      catalog_departures: { Row: CatalogDeparture; Insert: never; Update: never; Relationships: [] };
       destination_revisions: {
         Row: DestinationRevisionRow;
         Insert: Omit<DestinationRevisionRow, "created_at">;

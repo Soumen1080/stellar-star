@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import Header from "@/components/layout/Header";
 import DestinationOverview from "@/components/catalog/DestinationOverview";
+import PackageSelector from "@/components/catalog/PackageSelector";
+import { withInventory } from "@/lib/catalog/inventory";
 import { libraryQuery, lookup } from "@/lib/catalog/links";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +35,8 @@ export default async function DestinationPage({ params, searchParams }: Props) {
   const place = await lookup(slug);
   if (place === "missing") notFound();
   const query = libraryQuery((await searchParams).q);
+  const packages = typeof place === "string" ? null :
+    await withInventory(slug, place.packages).catch(() => null);
   return (
     <>
       <Header />
@@ -50,19 +54,9 @@ export default async function DestinationPage({ params, searchParams }: Props) {
         ) : (
           <>
             <DestinationOverview place={place} />
-            <section id="itinerary" className="scroll-mt-28 space-y-4">
-              <h2 className="text-2xl font-bold">Package itineraries</h2>
-              {place.packages.map((pkg, i) => (
-                <article key={i} className="rounded-2xl bg-white p-5">
-                  <h3 className="font-bold">{pkg.name} · {pkg.duration} {pkg.duration === "1" ? "day" : "days"}</h3>
-                  {pkg.days.map((day, j) => <p key={j}>Day {j + 1} · {day}</p>)}
-                </article>
-              ))}
-            </section>
-            <section id="booking" className="scroll-mt-28">
-              <h2 className="text-2xl font-bold">Booking</h2>
-              <p>Contact the organizer to confirm dates and availability before making plans.</p>
-            </section>
+            {!packages && <p role="status">Departure information is temporarily unavailable.{" "}
+              <a className="underline" href={"/trips-view/" + slug + query}>Retry</a></p>}
+            <PackageSelector key={slug} packages={packages ?? place.packages} today={new Date().toISOString().slice(0, 10)} />
           </>
         )}
       </main>
