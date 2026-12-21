@@ -162,6 +162,28 @@ function Workspace({ token }: { token: string }) {
           <label className="block">Image description
             <input id="imageAlt" className={input} value={draft.imageAlt} onChange={e => setDraft({ ...draft, imageAlt: e.target.value })} />
           </label>
+          <label className="block">Cover credit
+            <input className={input} maxLength={100} value={draft.coverCredit ?? ""}
+              onChange={e => setDraft({ ...draft, coverCredit: e.target.value })} />
+          </label>
+          {draft.photos?.map((photo, i) => (
+            <fieldset key={i} className="space-y-2 border-t py-3">
+              <legend>Gallery photo {i + 1}</legend>
+              {(["src", "caption", "credit"] as const).map(field => (
+                <label key={field} className="block">{field === "src" ? "Local path" : field}
+                  <input className={input} id={field === "src" ? `photo-${i}` : undefined}
+                    value={photo[field]} maxLength={field === "credit" ? 100 : 5000}
+                    onChange={e => setDraft({ ...draft, photos: draft.photos?.map((item, j) =>
+                      j === i ? { ...item, [field]: e.target.value } : item) })} />
+                </label>
+              ))}
+              <button className={button} onClick={() => setDraft({ ...draft,
+                photos: draft.photos?.filter((_, j) => j !== i) })}>Remove photo</button>
+            </fieldset>
+          ))}
+          <button className={button} disabled={(draft.photos?.length ?? 0) >= 20}
+            onClick={() => setDraft({ ...draft, photos: [...(draft.photos ?? []),
+              { src: "", caption: "", credit: "" }] })}>Add gallery photo</button>
           {draft.packages.map((pkg, i) => (
             <section key={i} className="space-y-3 border-t pt-4">
               <label className="block">Package {i + 1} name
