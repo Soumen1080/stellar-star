@@ -9,6 +9,7 @@ export type Guide = Omit<Destination, "packages"> & { packages: GuidePackage[] }
 export const guides = new Map<string, Guide>([
   ["kyoto", {
     name: "Kyoto", location: "Kansai, Japan",
+    aliases: ["Kyōto", "Miyako", "Saikyo", "Heian-kyo"],
     summary: "Follow the Katsura River through western Kyoto, from quiet bamboo paths to the shops around Togetsukyo Bridge.",
     image: "/guide/kyoto.jpg", imageAlt: "Pagoda above a Kyoto street at dusk",
     coverCredit: "Unsplash",
@@ -23,6 +24,7 @@ export const guides = new Map<string, Guide>([
   }],
   ["lisbon", {
     name: "Lisbon", location: "Tagus estuary, Portugal",
+    aliases: ["Lisboa", "Olisipo"],
     summary: "Trace the waterfront from Belém to the tiled streets of Alfama, with time for a warm pastel de nata along the way.",
     image: "/guide/lisbon.jpg", imageAlt: "Yellow tram between tiled buildings in Lisbon",
     coverCredit: "Unsplash",
@@ -33,6 +35,7 @@ export const guides = new Map<string, Guide>([
   }],
   ["jaipur", {
     name: "Jaipur", location: "Rajasthan, India",
+    aliases: ["Pink City", "Jeypore", "Jaypur"],
     summary: "Explore the Pink City through its hilltop fort, painted courtyards and the jewelry stalls of Johari Bazaar.",
     image: "/guide/jaipur.jpg", imageAlt: "Decorated elephant outside the pink facade of Hawa Mahal",
     coverCredit: "Unsplash",

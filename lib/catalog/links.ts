@@ -39,6 +39,10 @@ export const lookup = cache(async (slug: string) => {
   }
 });
 
-export function libraryQuery(q?: string) {
-  return q ? "?" + new URLSearchParams({ q }) : "";
+export function libraryQuery(q?: string, region?: string) {
+  const params = new URLSearchParams();
+  if (q && q.trim()) params.set("q", q);
+  if (region && region.trim()) params.set("region", region);
+  const str = params.toString();
+  return str ? `?${str}` : "";
 }
