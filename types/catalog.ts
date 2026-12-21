@@ -76,3 +76,58 @@ export type BookingSnapshot = Readonly<{
   package: CatalogPackage;
   departure: CatalogDeparture;
 }>;
+
+/** Issue #558: Search, alias, ranking, and suggestion types. */
+export type DestinationSearchMatchField =
+  | "exact_name"
+  | "prefix_name"
+  | "exact_alias"
+  | "prefix_alias"
+  | "exact_region"
+  | "region"
+  | "name"
+  | "alias"
+  | "summary"
+  | "itinerary"
+  | "all";
+
+export type DestinationSearchCard = {
+  slug: string;
+  name: string;
+  region: string;
+  summary: string;
+  image: string;
+  imageAlt?: string;
+  aliases: string[];
+  matchField: DestinationSearchMatchField;
+  matchedAlias?: string;
+  score: number;
+};
+
+export type DestinationSuggestion = {
+  slug: string;
+  name: string;
+  region: string;
+  matchedAlias?: string;
+  matchField: DestinationSearchMatchField;
+};
+
+export type DestinationSearchFilters = {
+  q: string;
+  region: string;
+  page: number;
+  pageSize: number;
+};
+
+export type DestinationSearchResponse = {
+  query: string;
+  normalizedQuery: string;
+  region: string;
+  results: DestinationSearchCard[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  availableRegions: string[];
+};
+
