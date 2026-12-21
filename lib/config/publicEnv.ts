@@ -1,13 +1,4 @@
-/**
- * Explicit allowlist of values that are safe to inline into browser bundles.
- *
- * Uses getters so server-side callers (and tests) always read the current
- * value of `process.env.*` rather than a one-time snapshot captured at
- * module-load time.  In the browser bundle Next.js statically replaces
- * `process.env.NEXT_PUBLIC_*` references at build time, so the getter
- * bodies are dead-code-eliminated and replaced with literals — no runtime
- * cost and identical behaviour to the previous `const` snapshot.
- */
+/** Explicit allowlist of values that Next.js can inline into browser bundles. */
 const publicEnv = {
   get stellarNetwork()   { return process.env.NEXT_PUBLIC_STELLAR_NETWORK; },
   get stellarAssets()    { return process.env.NEXT_PUBLIC_STELLAR_ASSETS; },
@@ -37,3 +28,19 @@ export type PublicEnv = {
   [K in keyof typeof publicEnv]: (typeof publicEnv)[K];
 };
 export { publicEnv };
+
+export type StellarAssetConfig = Readonly<Pick<PublicEnv, "stellarNetwork" | "stellarAssets" | "usdcIssuer">>;
+
+/**
+ * Reads one snapshot for the asset registry. Next.js inlines these three
+ * public values at build time. Changing the network, USDC issuer or custom
+ * list requires rebuilding and redeploying the browser bundle. On the server,
+ * the deployment snapshot is captured when the asset module loads.
+ */
+export function snapshotStellarAssetConfig(): StellarAssetConfig {
+  return Object.freeze({
+    stellarNetwork: publicEnv.stellarNetwork,
+    stellarAssets: publicEnv.stellarAssets,
+    usdcIssuer: publicEnv.usdcIssuer,
+  });
+}

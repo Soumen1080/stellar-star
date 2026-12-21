@@ -13,7 +13,7 @@
  */
 
 import { Asset, StrKey, xdr } from "@stellar/stellar-sdk";
-import { publicEnv } from "@/lib/config/publicEnv";
+import { snapshotStellarAssetConfig, type StellarAssetConfig } from "@/lib/config/publicEnv";
 import { chainMetadataCache } from "@/lib/stellar/cache/metadataCache";
 import { HORIZON_URL, NETWORK_PASSPHRASE } from "@/lib/utils/constants";
 
@@ -177,69 +177,96 @@ export function isAuthRequired(asset: AssetDef | AssetRef | Partial<AssetFlags>)
 
 // ── Registry & Network Resolution ─────────────────────────────────────────────
 
-function defaultNetwork(): StellarNetwork {
-  return publicEnv.stellarNetwork === "PUBLIC" ? "PUBLIC" : "TESTNET";
+const deploymentConfig = snapshotStellarAssetConfig();
+
+function configuredNetwork(config: StellarAssetConfig): StellarNetwork {
+  const network = config.stellarNetwork;
+  if (!network) return "TESTNET";
+  if (network === "TESTNET" || network === "PUBLIC") return network;
+  throw new Error('NEXT_PUBLIC_STELLAR_NETWORK must be "TESTNET" or "PUBLIC".');
 }
 
-function parseCustomAssetsEnv(): AssetDef[] {
-  const envVal = publicEnv.stellarAssets;
-  if (!envVal || envVal.trim() === "") return [];
+function validateIssuerNetwork(issuer: string | null, network: StellarNetwork, setting: string) {
+  const otherIssuer = network === "PUBLIC" ? CIRCLE_USDC_ISSUER_TESTNET : CIRCLE_USDC_ISSUER_PUBLIC;
+  if (issuer === otherIssuer) {
+    throw new Error(`${setting} uses Circle's issuer for the other network. Use an issuer on ${network} or remove the override.`);
+  }
+}
 
-  try {
-    const parsed = JSON.parse(envVal);
-    if (Array.isArray(parsed)) {
-      return parsed
-        .map((item) => {
-          if (!item || typeof item !== "object") return null;
-          const { code, issuer, name, displayDecimals, trusted, decimals, flags } = item;
-          if (!code || !isValidAssetCode(code)) return null;
-          const native = issuer === null && code.toUpperCase() === "XLM";
-          if (!native && !isValidIssuer(issuer)) return null;
-          const assetType = native ? "native" : (isAlphanum4(code) ? "credit_alphanum4" : "credit_alphanum12");
-          return {
-            code,
-            issuer: native ? null : issuer,
-            name: name ?? code,
-            displayDecimals: typeof displayDecimals === "number" ? displayDecimals : CLASSIC_ASSET_DECIMALS,
-            decimals: typeof decimals === "number" ? decimals : CLASSIC_ASSET_DECIMALS,
-            isNative: native,
-            trusted: trusted ?? true,
-            assetType,
-            flags,
-          } as AssetDef;
-        })
-        .filter((a): a is AssetDef => a !== null);
+function parseCustomAssets(value: string | undefined, network: StellarNetwork): AssetDef[] {
+  const input = value?.trim();
+  if (!input) return [];
+
+  let entries: unknown[];
+  if (input.startsWith("[") || input.startsWith("{")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(input);
+    } catch {
+      throw new Error("NEXT_PUBLIC_STELLAR_ASSETS must be a valid JSON array of asset objects.");
     }
-  } catch {
-    // Attempt comma-separated parse: CODE:ISSUER,CODE:ISSUER
-    const items = envVal.split(",");
-    const custom: AssetDef[] = [];
-    for (const item of items) {
-      const trimmed = item.trim();
-      const parsed = tryParseAssetKey(trimmed);
-      if (parsed) {
-        custom.push({
-          code: parsed.code,
-          issuer: parsed.issuer,
-          name: parsed.code,
-          displayDecimals: CLASSIC_ASSET_DECIMALS,
-          decimals: CLASSIC_ASSET_DECIMALS,
-          isNative: isNative(parsed),
-          trusted: true,
-          assetType: getAssetType(parsed),
-        });
+    if (!Array.isArray(parsed)) {
+      throw new Error("NEXT_PUBLIC_STELLAR_ASSETS must be a JSON array of asset objects.");
+    }
+    entries = parsed;
+  } else {
+    entries = input.split(",").map(tryParseAssetKey);
+  }
+
+  return entries.map((entry, index) => {
+    const setting = `NEXT_PUBLIC_STELLAR_ASSETS entry ${index + 1}`;
+    const invalid = (correction: string) => new Error(`${setting}: ${correction}`);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw invalid('Use an asset object or "CODE:ISSUER" with a valid Stellar public key.');
+    }
+    const { code, issuer, name, displayDecimals, decimals, trusted, flags } = entry as Partial<AssetDef>;
+    if (typeof code !== "string" || !isValidAssetCode(code)) {
+      throw invalid("Use a code of 1–12 alphanumeric characters.");
+    }
+    const native = issuer === null && code.toUpperCase() === "XLM";
+    if (issuer === undefined || !isValidIssuer(issuer, native)) {
+      throw invalid("Use a valid Stellar public key for issuer, or null for native XLM.");
+    }
+    validateIssuerNetwork(issuer, network, setting);
+    if (name !== undefined && (typeof name !== "string" || !name.trim())) {
+      throw invalid("Use a non-empty string for name.");
+    }
+    if (trusted !== undefined && typeof trusted !== "boolean") {
+      throw invalid("Use true or false for trusted.");
+    }
+    for (const [field, precision] of Object.entries({ displayDecimals, decimals })) {
+      if (precision !== undefined && (!Number.isInteger(precision) || precision < 0)) {
+        throw invalid(`Use a non-negative integer for ${field}.`);
       }
     }
-    return custom;
-  }
-  return [];
+    if (flags !== undefined && (!flags || typeof flags !== "object" || Array.isArray(flags) ||
+      Object.values(flags).some((flag) => typeof flag !== "boolean"))) {
+      throw invalid("Use an object of boolean issuer flags.");
+    }
+    const ref = native ? NATIVE_ASSET : { code, issuer };
+    return {
+      ...ref,
+      name: name ?? code,
+      displayDecimals: displayDecimals ?? CLASSIC_ASSET_DECIMALS,
+      decimals: decimals ?? CLASSIC_ASSET_DECIMALS,
+      isNative: native,
+      trusted: trusted ?? true,
+      assetType: getAssetType(ref),
+      flags,
+    };
+  });
 }
 
-function registry(network: StellarNetwork): AssetDef[] {
-  const envUsdc = publicEnv.usdcIssuer?.trim();
-  const defaultUsdcIssuer =
-    network === "PUBLIC" ? CIRCLE_USDC_ISSUER_PUBLIC : CIRCLE_USDC_ISSUER_TESTNET;
-  const usdcIssuer = envUsdc && isValidIssuer(envUsdc) ? envUsdc : defaultUsdcIssuer;
+/** Builds a fresh registry using only the supplied configuration snapshot. */
+export function buildAssetRegistry(config: StellarAssetConfig): AssetDef[] {
+  const network = configuredNetwork(config);
+  const override = config.usdcIssuer?.trim();
+  if (override && !isValidIssuer(override)) {
+    throw new Error("NEXT_PUBLIC_USDC_ISSUER must be a valid Stellar public key. Correct it or remove the override.");
+  }
+  if (override) validateIssuerNetwork(override, network, "NEXT_PUBLIC_USDC_ISSUER");
+  const defaultUsdcIssuer = network === "PUBLIC" ? CIRCLE_USDC_ISSUER_PUBLIC : CIRCLE_USDC_ISSUER_TESTNET;
+  const usdcIssuer = override || defaultUsdcIssuer;
 
   const base: AssetDef[] = [
     {
@@ -264,23 +291,19 @@ function registry(network: StellarNetwork): AssetDef[] {
     },
   ];
 
-  const custom = parseCustomAssetsEnv();
-  for (const item of custom) {
-    const key = assetKey(item);
-    const existingIdx = base.findIndex((b) => assetKey(b) === key);
-    if (existingIdx >= 0) {
-      base[existingIdx] = item;
-    } else {
-      base.push(item);
-    }
+  const assets = new Map(base.map((asset) => [assetKey(asset), asset]));
+  for (const asset of parseCustomAssets(config.stellarAssets, network)) {
+    assets.set(assetKey(asset), asset);
   }
-
-  return base;
+  return [...assets.values()];
 }
 
-/** The assets this deployment knows by name, network-aware with environment overrides. */
-export function getAssetRegistry(net: StellarNetwork = defaultNetwork()): AssetDef[] {
-  return registry(net);
+/** Deployment overrides apply only to the network in the captured snapshot. */
+export function getAssetRegistry(net?: StellarNetwork): AssetDef[] {
+  const network = configuredNetwork(deploymentConfig);
+  return buildAssetRegistry(net && net !== network
+    ? { stellarNetwork: net, stellarAssets: undefined, usdcIssuer: undefined }
+    : deploymentConfig);
 }
 
 // ── Asset Keys and Serialization ──────────────────────────────────────────────
@@ -456,11 +479,27 @@ export function fromHorizonFields(
  * a known-good issuer on the strength of its code.
  */
 export function resolveAsset(
-  ref: AssetRef,
-  net: StellarNetwork = defaultNetwork(),
+  selection: AssetRef | string,
+  net?: StellarNetwork,
 ): AssetDef {
+  return resolveRegistryAsset(selection, getAssetRegistry(net));
+}
+
+function resolveRegistryAsset(selection: AssetRef | string, registry: AssetDef[]): AssetDef {
+  let ref = selection;
+  if (typeof ref === "string") {
+    const input = ref.trim();
+    if (!input.includes(":") && input !== NATIVE_ASSET_KEY) {
+      const matches = registry.filter((asset) => asset.code === input || asset.name === input);
+      if (matches.length > 1) {
+        throw new Error("Ambiguous Stellar asset. Select the full CODE:ISSUER key from the registry.");
+      }
+      if (matches.length === 1) return matches[0];
+    }
+    ref = parseAssetKey(input);
+  }
   const key = assetKey(ref);
-  const known = getAssetRegistry(net).find((a) => assetKey(a) === key);
+  const known = registry.find((a) => assetKey(a) === key);
   if (known) return known;
 
   const native = isNative(ref);
@@ -482,13 +521,19 @@ export function resolveAsset(
   };
 }
 
-/** Short display label: the code, plus a truncated issuer when untrusted. */
+/** Shows the full issuer for shared codes and for custom USDC issuers. */
 export function formatAssetLabel(
   ref: AssetRef,
-  net: StellarNetwork = defaultNetwork(),
+  net?: StellarNetwork,
 ): string {
-  const def = resolveAsset(ref, net);
-  if (def.isNative || def.trusted) return def.code;
+  const registry = getAssetRegistry(net);
+  const def = resolveRegistryAsset(ref, registry);
+  if (def.isNative) return def.code;
+  if (registry.some((asset) => asset.code === def.code && asset.issuer !== def.issuer) ||
+    (def.code === "USDC" && def.issuer !== CIRCLE_USDC_ISSUER_TESTNET && def.issuer !== CIRCLE_USDC_ISSUER_PUBLIC)) {
+    return `${def.code} (${def.issuer})`;
+  }
+  if (def.trusted) return def.code;
   const issuer = ref.issuer ?? "";
   return `${def.code} (${issuer.slice(0, 4)}…${issuer.slice(-4)})`;
 }
