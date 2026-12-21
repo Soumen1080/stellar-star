@@ -310,6 +310,12 @@ export const ROUTE_AUTHORIZATION_CATALOG: RouteAuthorizationMetadata[] = [
     description: "Destination drafts and publisher-only releases using verified staff wallets",
   },
   {
+    path: "/api/manage/destinations/[id]/images",
+    methods: ["GET", "POST", "PATCH", "DELETE"],
+    authCategory: "staff",
+    description: "Destination cover images and gallery management with staging and metadata stripping (#555)",
+  },
+  {
     path: "/api/support/lookup",
     methods: ["GET", "POST"],
     authCategory: "staff",
