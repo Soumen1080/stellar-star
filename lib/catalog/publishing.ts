@@ -1,4 +1,4 @@
-export type DayPackage = { name: string; duration: string; days: string[] };
+export type DayPackage = { name: string; duration: string; days: string[]; inventorySlug?: string };
 export type Photo = { src: string; caption: string; credit: string };
 export type Destination = {
   photos?: Photo[];
@@ -41,7 +41,9 @@ export function readDraft(value: unknown): Destination | null {
   for (const pkg of packages) {
     if (!pkg || !text(pkg.name) || !text(pkg.duration) || !Array.isArray(pkg.days)
       || pkg.days.length > 90 || !pkg.days.every(text)) return null;
-    clean.push({ name: pkg.name, duration: pkg.duration, days: pkg.days });
+    if (pkg.inventorySlug && !validSlug(pkg.inventorySlug)) return null;
+    clean.push({ name: pkg.name, duration: pkg.duration, days: pkg.days,
+      ...(pkg.inventorySlug ? { inventorySlug: pkg.inventorySlug } : {}) });
   }
   const result: Destination = { name, summary, image, imageAlt, packages: clean };
   for (const key of ["location", "season", "practical"] as const) {

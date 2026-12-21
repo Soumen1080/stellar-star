@@ -189,6 +189,10 @@ function Workspace({ token }: { token: string }) {
               <label className="block">Package {i + 1} name
                 <input id={`package-${i}`} className={input} value={pkg.name} onChange={e => updatePackage(i, { name: e.target.value })} />
               </label>
+              <label className="block">Inventory package slug (optional)
+                <input className={input} value={pkg.inventorySlug ?? ""} maxLength={80}
+                  onChange={e => updatePackage(i, { inventorySlug: e.target.value })} />
+              </label>
               <label className="block">Duration in days
                 <input id={`duration-${i}`} inputMode="numeric" className={input} value={pkg.duration}
                   onChange={e => updatePackage(i, { duration: e.target.value })} />
@@ -262,6 +266,7 @@ function Comparison({ title, content }: { title: string; content: Destination })
       {content.packages.map((pkg, i) => (
         <div key={i}>
           <strong>{pkg.name} · {pkg.duration} {pkg.duration === "1" ? "day" : "days"}</strong>
+          {pkg.inventorySlug && <p>Inventory · {pkg.inventorySlug}</p>}
           {pkg.days.map((day, j) => <p key={j}>Day {j + 1} · {day}</p>)}
         </div>
       ))}
