@@ -43,6 +43,7 @@ export const MAX_JSON_DEPTH = 32;
 /** Per-route request body caps, in bytes. Keys follow the app/api layout. */
 export const ROUTE_BODY_LIMITS: Readonly<Record<string, number>> = Object.freeze({
   "/api/manage/destinations": 256 * KiB,
+  "/api/manage/destinations/[id]/images": 9 * MiB,
   "/api/auth/verify": 8 * KiB,
   "/api/auth/refresh": 4 * KiB,
   "/api/analytics/events": 16 * KiB,
