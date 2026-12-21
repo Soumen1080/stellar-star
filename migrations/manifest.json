@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 55,
+  "totalMigrations": 57,
   "migrations": [
     {
       "sequence": 1,
@@ -554,6 +554,26 @@
       "checksum": "5d9e838406919d6b",
       "sha256": "5d9e838406919d6bf272a98121c89d7b81087a2a93874659306a498078076761",
       "description": "Staff drafts and public destination releases (#554)"
+    },
+    {
+      "sequence": 56,
+      "id": "0033_destination_catalog",
+      "version": "0033",
+      "filename": "0033_destination_catalog.sql",
+      "name": "0033_destination_catalog",
+      "checksum": "5a6558d3f3a1184d",
+      "sha256": "5a6558d3f3a1184d30d1ea226e145ffd4274c377290d037d887aabde567b7c96",
+      "description": "Destination catalog and departure inventory (#552)"
+    },
+    {
+      "sequence": 57,
+      "id": "0035_destination_links",
+      "version": "0035",
+      "filename": "0035_destination_links.sql",
+      "name": "0035_destination_links",
+      "checksum": "4ae09b44b40fca0b",
+      "sha256": "4ae09b44b40fca0bab89d79726cdc00302fc9c1e8205993d95309ce7a0d419b9",
+      "description": "Public links with archived destination markers (#568)"
     }
   ]
 }
