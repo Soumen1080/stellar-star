@@ -12,6 +12,7 @@
  */
 
 import type { Action, Destination, Edition } from "@/lib/catalog/publishing";
+import type { CatalogDestination, CatalogPackage, CatalogDeparture } from "./catalog";
 import type {
   HouseholdChoreCompletionRow,
   HouseholdChorePreferenceRow,

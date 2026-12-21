@@ -85,6 +85,7 @@ export default defineConfig({
         "**/demo-trips.spec.ts",
         "**/demo-boundaries.spec.ts",
         "**/trips-view.spec.ts",
+        "**/destination-*.spec.ts",
       ],
     },
     {
