@@ -563,17 +563,17 @@
       "name": "0033_destination_catalog",
       "checksum": "5a6558d3f3a1184d",
       "sha256": "5a6558d3f3a1184d30d1ea226e145ffd4274c377290d037d887aabde567b7c96",
-      "description": "Destination catalog and departure inventory (#552)"
+      "description": "Destination catalog and seat allocation"
     },
     {
       "sequence": 57,
-      "id": "0035_destination_links",
+      "id": "0035_live_departures",
       "version": "0035",
-      "filename": "0035_destination_links.sql",
-      "name": "0035_destination_links",
-      "checksum": "4ae09b44b40fca0b",
-      "sha256": "4ae09b44b40fca0bab89d79726cdc00302fc9c1e8205993d95309ce7a0d419b9",
-      "description": "Public links with archived destination markers (#568)"
+      "filename": "0035_live_departures.sql",
+      "name": "0035_live_departures",
+      "checksum": "3234bbb337b6769c",
+      "sha256": "3234bbb337b6769c94d3ba2b9fcc5951c1b9975f9ef248e80c29ef0795448ca5",
+      "description": "Published departure inventory"
     }
   ]
 }

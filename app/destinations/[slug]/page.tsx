@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DeparturePicker } from "@/components/catalog/DeparturePicker";
 import { notFound } from "next/navigation";
 import { DestinationPreview } from "@/components/catalog/DestinationPreview";
 import { validSlug } from "@/lib/catalog/publishing";
@@ -18,6 +19,7 @@ export default async function DestinationPage({ params }: { params: Promise<{ sl
       <Link href="/destinations" className="text-teal-800 underline">All destinations</Link>
       <h1 className="sr-only">{data.content.name}</h1>
       <DestinationPreview content={data.content} />
+      <DeparturePicker key={slug} slug={slug} />
     </main>
   );
 }
