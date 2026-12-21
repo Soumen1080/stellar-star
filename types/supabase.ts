@@ -1568,8 +1568,7 @@ export type Database = {
       };
       tenant_quota_usage: {
         Row: TenantQuotaUsageRow;
-        Insert: Omit<TenantQuotaUsageRow, > &
-          Partial<Pick<TenantQuotaUsageRow, >>;
+        Insert: TenantQuotaUsageRow;
         Update: Partial<TenantQuotaUsageRow>;
         Relationships: [];
       };
@@ -1597,6 +1596,10 @@ export type Database = {
       };
     };
     Functions: {
+      manage_booking: {
+        Args: { command: Json; actor_wallet: string; actor_role: string };
+        Returns: import("@/types/booking").BookingView & { conflict: boolean };
+      };
       save_booking_quote: { Args: { wallet: string; offer: Json }; Returns: boolean };
       change_price: { Args: { input: Json; actor_wallet: string }; Returns: Json };
       resolve_expense_dispute: {

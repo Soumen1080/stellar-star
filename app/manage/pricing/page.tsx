@@ -54,7 +54,7 @@ export default function Pricing() {
     <p role="status">{message}</p>
     <label>Package <select value={pkg} onChange={e => setPackage(e.target.value)}>
       <option value="">Choose package</option>
-      {Array.from(new Map(schedule?.dates.map(d => [d.package_id, d])).values()).map(d =>
+      {Array.from(new Map<string, Departure>(schedule?.dates.map(d => [d.package_id, d])).values()).map(d =>
         <option key={d.id} value={d.package_id}>{d.slug} / {d.package_name}</option>)}
     </select></label>
     {pkg && <>
