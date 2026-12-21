@@ -50,7 +50,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       - name: Enforce tenant isolation on real PostgreSQL
         env:
@@ -132,11 +132,36 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
+
+      - name: Verify native build tools
+        run: |
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const path = require("node:path");
+          const { transformSync } = require("esbuild");
+          const { ResolverFactory } = require("unrs-resolver");
+          const result = transformSync("export const total: number = 7.5", { loader: "ts" });
+          assert.match(result.code, /total = 7\.5/);
+          const entry = "./lib/receipts/ocr/recognize.ts";
+          const resolved = new ResolverFactory().sync(process.cwd(), entry);
+          assert.equal(resolved.path, path.resolve(entry), resolved.error);
+          console.log("esbuild compiled TypeScript and unrs-resolver resolved the OCR entry point.");
+          JS
+          git diff --exit-code -- package-lock.json
+
+      - name: Install Chromium for receipt OCR
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Verify and exercise prepared OCR assets
+        run: |
+          npm run ocr:assets
+          node scripts/prepare-ocr-assets.mjs --check
+          node scripts/smoke-receipt-ocr.mjs
 
       - name: Assert no E2E wallet bypass in a production build
         run: npm run test:security-build
@@ -227,7 +252,7 @@ jobs:
           node scripts/check-clean-install.mjs 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       - name: Schema parity, trigger order, and migration hygiene
         run: npx jest __tests__/database --runInBand
@@ -270,7 +295,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       - name: Install Playwright browsers (${{ matrix.project }})
         run: npx playwright install --with-deps ${{ matrix.project }}
@@ -332,7 +357,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       - name: Install Playwright browsers (chromium)
         run: npx playwright install --with-deps chromium

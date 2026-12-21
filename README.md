@@ -352,8 +352,8 @@ idempotent. See [Multi-asset pool design](docs/DESIGN_MULTI_ASSET_POOL.md).
 ### Install and Run
 
 ```bash
-# 1. Install dependencies
-npm install
+# 1. Install from the lockfile, retaining platform-specific binaries
+npm ci --ignore-scripts --include=optional
 
 # 2. Start the dev server
 npm run dev
@@ -389,6 +389,42 @@ Then:
 > **Nothing loads after signing up?** That is almost always step 2: without the
 > tables, every query returns `PGRST205` and the app falls back to an empty
 > local cache. `npm run db:check` will tell you in one line.
+
+### Dependency setup and receipt OCR
+
+Use `npm ci --ignore-scripts --include=optional` to install the committed
+dependency graph. The command keeps the platform binaries for Next.js SWC,
+esbuild, and the module resolver. esbuild can use its platform executable
+without its install script. The locked Tesseract.js postinstall prints a
+funding message. Its browser files and English model already ship in the
+packages. CI checks the esbuild and resolver binaries before running a
+production compilation.
+
+The ignore-scripts flag applies to the install command. `npm run dev` and
+`npm run build` still prepare OCR assets via the project's own lifecycle scripts.
+The preparation step copies these files into `public/ocr`.
+
+| Served file | Source |
+|-------------|--------|
+| `worker.min.js` | Browser worker from `tesseract.js/dist` |
+| `eng.traineddata.gz` | English integer model from `@tesseract.js-data/eng` |
+| `core/tesseract-core*.wasm.js` and `core/tesseract-core*.wasm` | WebAssembly loaders and binaries from `tesseract.js-core`. The receipt worker selects basic, SIMD, or relaxed SIMD LSTM based on browser support. |
+| License and notice files | Tesseract package notices and the project's OCR notice |
+
+After installation, prepare and verify the assets locally. If a generated
+file goes missing, rerun the first command. If a package input is missing,
+rerun the locked install with optional dependencies included, then prepare again.
+
+```bash
+npm run ocr:assets
+node scripts/prepare-ocr-assets.mjs --check
+```
+
+With Playwright Chromium available, run `npm run test:ocr:browser`. The smoke
+check removes the English model from a temporary copy, confirms the preflight
+names the missing file and gives the recovery command, then prepares the copy
+again. Chromium verifies the synthetic merchant, date, and total while only
+allowing requests to the local test server.
 
 ---
 
