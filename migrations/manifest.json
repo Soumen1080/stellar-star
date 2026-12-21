@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 57,
+  "totalMigrations": 58,
   "migrations": [
     {
       "sequence": 1,
@@ -574,6 +574,16 @@
       "checksum": "3234bbb337b6769c",
       "sha256": "3234bbb337b6769c94d3ba2b9fcc5951c1b9975f9ef248e80c29ef0795448ca5",
       "description": "Published departure inventory"
+    },
+    {
+      "sequence": 58,
+      "id": "0034_catalog_media",
+      "version": "0034",
+      "filename": "0034_catalog_media.sql",
+      "name": "0034_catalog_media",
+      "checksum": "f9939f120392b013",
+      "sha256": "f9939f120392b013b59e6ba3516fdb435a1c5e8360ffba09f9ded5802e21e752",
+      "description": "Catalog media assets, metadata stripping, responsive variants, and destination galleries (#555)"
     }
   ]
 }
