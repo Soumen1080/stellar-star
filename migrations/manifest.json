@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 55,
+  "totalMigrations": 57,
   "migrations": [
     {
       "sequence": 1,
@@ -554,6 +554,26 @@
       "checksum": "5d9e838406919d6b",
       "sha256": "5d9e838406919d6bf272a98121c89d7b81087a2a93874659306a498078076761",
       "description": "Staff drafts and public destination releases (#554)"
+    },
+    {
+      "sequence": 56,
+      "id": "0033_destination_catalog",
+      "version": "0033",
+      "filename": "0033_destination_catalog.sql",
+      "name": "0033_destination_catalog",
+      "checksum": "5a6558d3f3a1184d",
+      "sha256": "5a6558d3f3a1184d30d1ea226e145ffd4274c377290d037d887aabde567b7c96",
+      "description": "Destination catalog and seat allocation"
+    },
+    {
+      "sequence": 57,
+      "id": "0035_live_departures",
+      "version": "0035",
+      "filename": "0035_live_departures.sql",
+      "name": "0035_live_departures",
+      "checksum": "3234bbb337b6769c",
+      "sha256": "3234bbb337b6769c94d3ba2b9fcc5951c1b9975f9ef248e80c29ef0795448ca5",
+      "description": "Published departure inventory"
     }
   ]
 }

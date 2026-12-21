@@ -1587,6 +1587,7 @@ export type Database = {
       };
     };
     Views: {
+      live_departures: { Row: import("@/lib/catalog/availability").Departure; Relationships: [] };
       destination_heads: { Row: Edition; Relationships: [] };
       published_destinations: {
         Row: Pick<DestinationRevisionRow, "slug" | "revision" | "content">;
