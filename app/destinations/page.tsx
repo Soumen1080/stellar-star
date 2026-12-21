@@ -15,7 +15,7 @@ export default async function DestinationsPage() {
       {!data.length && <p>No destinations published yet.</p>}
       <div className="grid gap-5 sm:grid-cols-2">
         {data.map(({ slug, content }) => (
-          <Link key={slug} href={`/destinations/${slug}`} className="rounded-2xl hover:shadow-lg">
+          <Link key={slug} href={`/trips-view/${slug}`} className="rounded-2xl hover:shadow-lg">
             <DestinationPreview compact content={content} />
           </Link>
         ))}

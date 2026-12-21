@@ -145,16 +145,53 @@ function Workspace({ token }: { token: string }) {
           <label className="block">Summary
             <textarea id="summary" rows={4} className={input} value={draft.summary} onChange={e => setDraft({ ...draft, summary: e.target.value })} />
           </label>
+          {(["location", "season", "practical"] as const).map(key => (
+            <label key={key} className="block">
+              {{ location: "Location", season: "Travel season", practical: "Practical information" }[key]}
+              <input className={input} value={draft[key] ?? ""} maxLength={5000}
+                onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
+            </label>
+          ))}
+          <label className="block">Highlights (one per line)
+            <textarea className={input} value={draft.highlights?.join("\n") ?? ""}
+              onChange={e => setDraft({ ...draft, highlights: e.target.value.split("\n") })} />
+          </label>
           <label className="block">Cover path
             <input id="image" placeholder="/coast.jpg" className={input} value={draft.image} onChange={e => setDraft({ ...draft, image: e.target.value })} />
           </label>
           <label className="block">Image description
             <input id="imageAlt" className={input} value={draft.imageAlt} onChange={e => setDraft({ ...draft, imageAlt: e.target.value })} />
           </label>
+          <label className="block">Cover credit
+            <input className={input} maxLength={100} value={draft.coverCredit ?? ""}
+              onChange={e => setDraft({ ...draft, coverCredit: e.target.value })} />
+          </label>
+          {draft.photos?.map((photo, i) => (
+            <fieldset key={i} className="space-y-2 border-t py-3">
+              <legend>Gallery photo {i + 1}</legend>
+              {(["src", "caption", "credit"] as const).map(field => (
+                <label key={field} className="block">{field === "src" ? "Local path" : field}
+                  <input className={input} id={field === "src" ? `photo-${i}` : undefined}
+                    value={photo[field]} maxLength={field === "credit" ? 100 : 5000}
+                    onChange={e => setDraft({ ...draft, photos: draft.photos?.map((item, j) =>
+                      j === i ? { ...item, [field]: e.target.value } : item) })} />
+                </label>
+              ))}
+              <button className={button} onClick={() => setDraft({ ...draft,
+                photos: draft.photos?.filter((_, j) => j !== i) })}>Remove photo</button>
+            </fieldset>
+          ))}
+          <button className={button} disabled={(draft.photos?.length ?? 0) >= 20}
+            onClick={() => setDraft({ ...draft, photos: [...(draft.photos ?? []),
+              { src: "", caption: "", credit: "" }] })}>Add gallery photo</button>
           {draft.packages.map((pkg, i) => (
             <section key={i} className="space-y-3 border-t pt-4">
               <label className="block">Package {i + 1} name
                 <input id={`package-${i}`} className={input} value={pkg.name} onChange={e => updatePackage(i, { name: e.target.value })} />
+              </label>
+              <label className="block">Inventory package slug (optional)
+                <input className={input} value={pkg.inventorySlug ?? ""} maxLength={80}
+                  onChange={e => updatePackage(i, { inventorySlug: e.target.value })} />
               </label>
               <label className="block">Duration in days
                 <input id={`duration-${i}`} inputMode="numeric" className={input} value={pkg.duration}
@@ -223,10 +260,13 @@ function Comparison({ title, content }: { title: string; content: Destination })
     <div className="min-w-0 space-y-2 whitespace-pre-wrap rounded-xl bg-white p-4 text-sm [overflow-wrap:anywhere]">
       <h3 className="font-bold">{title}</h3>
       <p>{content.name}</p><p>{content.summary}</p>
+      <p>{content.location} {content.season}</p>
+      <p>{content.highlights?.join(" · ")}</p><p>{content.practical}</p>
       <p>Cover · {content.image}</p><p>Description · {content.imageAlt}</p>
       {content.packages.map((pkg, i) => (
         <div key={i}>
           <strong>{pkg.name} · {pkg.duration} {pkg.duration === "1" ? "day" : "days"}</strong>
+          {pkg.inventorySlug && <p>Inventory · {pkg.inventorySlug}</p>}
           {pkg.days.map((day, j) => <p key={j}>Day {j + 1} · {day}</p>)}
         </div>
       ))}
