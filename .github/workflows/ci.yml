@@ -325,6 +325,8 @@ jobs:
         with:
           name: playwright-traces-${{ matrix.project }}
           path: test-results/
+          # A first-attempt pass produces no traces or failure screenshots.
+          if-no-files-found: ignore
           retention-days: 7
 
   # Invariant: "The E2E suite still runs, including against a production-mode

@@ -224,5 +224,7 @@ export async function signUpAndReachDashboard(page: Page, displayName = "Test Us
   await page.getByRole("button", { name: /create account/i }).click();
   await page.waitForURL("**/dashboard");
   // WebKit can publish the URL while the app is still completing sign-in.
-  await page.locator('main a[href="/trips"]').first().waitFor({ state: "visible", timeout: 30_000 });
+  const tripsLink = page.locator('main a[href="/trips"]').first();
+  await tripsLink.waitFor({ state: "visible", timeout: 30_000 });
+  return tripsLink;
 }

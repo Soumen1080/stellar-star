@@ -101,4 +101,6 @@ jobs:
         with:
           name: live-network-traces
           path: test-results/
+          # A first-attempt pass produces no traces or failure screenshots.
+          if-no-files-found: ignore
           retention-days: 7

@@ -33,9 +33,9 @@ test("connects a wallet and signs up onto an empty dashboard", async ({ page }) 
 test("creates a trip and navigates to its detail page", async ({ page }) => {
   const memberKeypair = Keypair.random();
   await mockWallet(page);
-  await signUpAndReachDashboard(page);
-
-  await page.goto("/trips");
+  const tripsLink = await signUpAndReachDashboard(page);
+  await tripsLink.click();
+  await expect(page).toHaveURL("/trips", { timeout: 30_000 });
   await page.getByRole("button", { name: /new trip/i }).first().click();
 
   await page.getByPlaceholder(/bali 2025/i).fill("Weekend Getaway");
@@ -58,9 +58,9 @@ test("creates a trip and navigates to its detail page", async ({ page }) => {
 test("creates an expense in a trip and reveals its payment QR code", async ({ page }) => {
   const memberKeypair = Keypair.random();
   await mockWallet(page);
-  await signUpAndReachDashboard(page);
-
-  await page.goto("/trips");
+  const tripsLink = await signUpAndReachDashboard(page);
+  await tripsLink.click();
+  await expect(page).toHaveURL("/trips", { timeout: 30_000 });
   await page.getByRole("button", { name: /new trip/i }).first().click();
   await page.getByPlaceholder(/bali 2025/i).fill("Road Trip");
   const memberNameInputs = page.getByPlaceholder(/member \d name/i);
