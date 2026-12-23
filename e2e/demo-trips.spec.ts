@@ -1,9 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { declineAnalytics } from "./helpers";
 
 const USDC_ASSET = "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
 test.describe("Demo trips & expenses linking (#517)", () => {
   test.setTimeout(90_000);
+  test.beforeEach(async ({ page }) => declineAnalytics(page));
   test.skip(
     process.env.E2E_PRODUCTION_MODE === "1",
     "Development demo is only available in development builds.",
@@ -40,7 +42,7 @@ test.describe("Demo trips & expenses linking (#517)", () => {
     await page.getByRole("button", { name: /add expense/i }).click();
     await page.getByLabel(/expense title/i).fill("Lunch");
     await page.getByLabel(/total amount/i).fill("30");
-    await page.getByRole("button", { name: "custom" }).click();
+    await page.getByRole("button", { name: /^custom$/i }).click();
     await page.getByPlaceholder("Weight").first().fill("2");
     await page.getByRole("button", { name: /create expense/i }).click();
     await expect(page.getByText("Lunch", { exact: true })).toBeVisible();
@@ -71,8 +73,9 @@ test.describe("Demo trips & expenses linking (#517)", () => {
     // Delete Lunch and confirm its contribution disappears from Tokyo Trip and summary.
     await page.goto(tokyoUrl);
     await page.getByText("Lunch", { exact: true }).click();
-    await page.getByRole("button", { name: /^delete$/i }).click();
-    await page.getByRole("button", { name: /^delete$/i }).last().click();
+    const deleteLunch = page.getByRole("group", { name: "Lunch" }).getByRole("button", { name: "Delete", exact: true });
+    await deleteLunch.click();
+    await deleteLunch.click();
     await expect(page.getByText("No expenses in this trip yet.")).toBeVisible();
   });
 

@@ -1,25 +1,28 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockSupabaseBackend, mockWallet } from "./helpers";
+import { declineAnalytics, mockSupabaseBackend, mockWallet } from "./helpers";
+
+// A cold route compiles on first navigation under next dev.
+const navigation = expect.configure({ timeout: 30_000 });
 
 async function visitGuide(page: Page, entry: Locator) {
   const origin = page.url();
   await entry.click();
+  await navigation(page).toHaveURL("/trips-view");
   await expect(page.getByRole("heading", { name: "Trips View" })).toBeVisible();
   await page.getByRole("link", { name: "Kyoto" }).click();
+  await navigation(page).toHaveURL("/trips-view/kyoto");
   await expect(page.getByRole("heading", { name: "Kyoto" })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Trips View" })).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL(origin);
+  await navigation(page).toHaveURL(origin);
 }
 
 for (const mode of ["guest", "traveler", "demo"]) {
   test(`Trips View from dashboard, landing and mobile as ${mode}`, async ({ page }) => {
     test.skip(mode === "demo" && process.env.E2E_PRODUCTION_MODE === "1");
     test.setTimeout(90_000);
-    await page.addInitScript(() => {
-      localStorage.setItem("stellar-star-analytics-consent", JSON.stringify({ status: "denied", analytics: false }));
-    });
+    await declineAnalytics(page);
     const tables = await mockSupabaseBackend(page);
     if (mode === "traveler") {
       const wallet = await mockWallet(page);
@@ -38,7 +41,7 @@ for (const mode of ["guest", "traveler", "demo"]) {
       await page.goBack();
       await page.locator("header").getByText("Test Traveler").click();
       await page.locator('header a[href="/dashboard"]').click();
-      await expect(page).toHaveURL("/dashboard");
+      await navigation(page).toHaveURL("/dashboard");
     } else if (mode === "demo") {
       await page.goto("/auth");
       await page.getByRole("button", { name: "Try demo" }).click();
@@ -51,7 +54,7 @@ for (const mode of ["guest", "traveler", "demo"]) {
     await visitGuide(page, page.locator(discovery).first());
     if (mode !== "guest") await visitGuide(page, page.locator("main").locator(discovery));
     await page.locator('nav a[href="/"]').first().click();
-    await expect(page).toHaveURL("/");
+    await navigation(page).toHaveURL("/");
     const header = page.locator("header");
     await expect(header.getByRole("link", { name: "My Trips" })).toHaveAttribute("href", "/trips");
     if (mode === "traveler") await expect(header.getByText("Test Traveler")).toBeVisible();
@@ -78,16 +81,17 @@ for (const mode of ["guest", "traveler", "demo"]) {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
     await menu.locator(discovery).click();
+    await navigation(page).toHaveURL("/trips-view");
     await expect(page.getByRole("heading", { name: "Trips View" })).toBeVisible();
     await toggle.click();
     await expect(menu.locator(discovery)).toHaveAttribute("aria-current", "page");
     await expect(menu.locator(discovery)).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await menu.locator('a[href="/trips"]').click();
-    await expect(page).toHaveURL(mode === "guest" ? /\/auth$/ : /\/trips$/);
+    await navigation(page).toHaveURL(mode === "guest" ? /\/auth$/ : /\/trips$/);
   });
 }
 
 test("a signed-out visitor cannot open a private trip bookmark", async ({ page }) => {
   await page.goto("/trips/private-group");
-  await expect(page).toHaveURL(/\/auth$/);
+  await navigation(page).toHaveURL(/\/auth$/);
 });

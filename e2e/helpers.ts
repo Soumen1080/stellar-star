@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import type { Page } from "@playwright/test";
+import { CONSENT_STORAGE_KEY } from "@/lib/analytics/consent";
 import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { NETWORK_PASSPHRASE } from "@/lib/utils/constants";
 import { assertAccountLive, InfrastructureError, TestnetResetError, TESTNET_HORIZON_URL } from "./fixtures/network";
@@ -76,6 +77,13 @@ function sleep(ms: number): Promise<void> {
  * Throws InfrastructureError if Horizon is unreachable.
  */
 export { assertAccountLive as assertNotTestnetReset };
+
+/** Keep the consent dialog from covering controls in unrelated flows. */
+export async function declineAnalytics(page: Page) {
+  await page.addInitScript(key => {
+    localStorage.setItem(key, JSON.stringify({ status: "denied", analytics: false }));
+  }, CONSENT_STORAGE_KEY);
+}
 
 /**
  * Injects a fake connected wallet so authenticated flows can be exercised
@@ -215,4 +223,6 @@ export async function signUpAndReachDashboard(page: Page, displayName = "Test Us
   await page.getByPlaceholder(/enter your full name/i).fill(displayName);
   await page.getByRole("button", { name: /create account/i }).click();
   await page.waitForURL("**/dashboard");
+  // WebKit can publish the URL while the app is still completing sign-in.
+  await page.locator('main a[href="/trips"]').first().waitFor({ state: "visible", timeout: 30_000 });
 }

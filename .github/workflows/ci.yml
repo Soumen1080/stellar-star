@@ -41,11 +41,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - &setup-node
         name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -112,7 +112,7 @@ jobs:
           npm run supply-chain:verify -- --bundle-dir release/supply-chain
 
       - name: Upload retrievable supply-chain artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ci-supply-chain-${{ github.run_id }}
           path: release/supply-chain/
@@ -137,7 +137,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - *setup-node
       - *verify-runtime
@@ -180,13 +180,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
 
@@ -195,7 +195,7 @@ jobs:
       # Without a cache every run recompiles the whole soroban-sdk dependency
       # tree from scratch, which dominates this job's runtime.
       - name: Cache cargo registry and build output
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -242,7 +242,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - *setup-node
       - *verify-runtime
@@ -292,7 +292,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - *setup-node
       - *verify-runtime
@@ -313,7 +313,7 @@ jobs:
 
       - name: Upload Playwright report (${{ matrix.project }})
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report-${{ matrix.project }}
           path: playwright-report/
@@ -321,7 +321,7 @@ jobs:
 
       - name: Upload Playwright traces (${{ matrix.project }})
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-traces-${{ matrix.project }}
           path: test-results/
@@ -351,7 +351,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - *setup-node
       - *verify-runtime
@@ -369,7 +369,7 @@ jobs:
 
       - name: Upload Playwright report (production build)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report-production
           path: playwright-report/

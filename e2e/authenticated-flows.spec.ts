@@ -11,13 +11,14 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { mockWallet, mockSupabaseBackend, signUpAndReachDashboard } from "./helpers";
+import { declineAnalytics, mockWallet, mockSupabaseBackend, signUpAndReachDashboard } from "./helpers";
 import { Keypair } from "@stellar/stellar-sdk";
 
 // The first navigation to each route compiles it on the development server.
 test.setTimeout(90_000);
 
 test.beforeEach(async ({ page }) => {
+  await declineAnalytics(page);
   await mockSupabaseBackend(page);
 });
 

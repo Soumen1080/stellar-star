@@ -36,6 +36,7 @@ createServer(async (req, res) => {
           challenge.p_expiration !== body.p_expiration || body.p_now >= challenge.p_expiration) return send(false);
       return send(challenges.delete(body.p_nonce));
     }
+    case "/rest/v1/payment_reminders":
     case "/rest/v1/reminder_schedules":
     case "/rest/v1/deleted_accounts":
     case "/rest/v1/catalog_destinations":

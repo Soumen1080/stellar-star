@@ -39,11 +39,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - &setup-node
         name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -76,7 +76,7 @@ jobs:
         run: npm run supply-chain:secrets -- --evidence-out release/evidence/secret-scan.json
 
       - name: Upload secret-scan evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-evidence-secret-scan
           path: release/evidence/secret-scan.json
@@ -88,7 +88,7 @@ jobs:
         run: npm run release:evidence -- --name security-build --source "npm run test:security-build" --data '{"passed":true}'
 
       - name: Upload security-build evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-evidence-security-build
           path: release/evidence/security-build.json
@@ -103,7 +103,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -112,7 +112,7 @@ jobs:
       - *verify-runtime
 
       - name: Cache cargo registry and build output
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -130,7 +130,7 @@ jobs:
         run: node scripts/govern-soroban-release.mjs verify --evidence-out release/evidence/soroban-governance.json
 
       - name: Upload Soroban governance evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-evidence-soroban-governance
           path: release/evidence/soroban-governance.json
@@ -144,7 +144,7 @@ jobs:
             "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_SHA" > release/evidence/contracts.json
 
       - name: Upload contract evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-evidence-contracts
           path: release/evidence/contracts.json
@@ -169,7 +169,7 @@ jobs:
           exit 1
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - *setup-node
       - *verify-runtime
@@ -261,7 +261,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - *setup-node
       - *verify-runtime
@@ -284,7 +284,7 @@ jobs:
 
       - name: Attest SLSA build provenance & SBOM via Sigstore
         if: github.event_name != 'pull_request'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v3
         with:
           subject-path: |
             release/supply-chain/sbom.cdx.json
@@ -293,7 +293,7 @@ jobs:
 
       - name: Attest CycloneDX SBOM via Sigstore
         if: github.event_name != 'pull_request'
-        uses: actions/attest-sbom@v2
+        uses: actions/attest-sbom@v3
         with:
           subject-path: release/supply-chain/provenance.slsa.json
           sbom-path: release/supply-chain/sbom.cdx.json
@@ -302,7 +302,7 @@ jobs:
         run: node scripts/recovery-drill.mjs --evidence-out release/evidence/restore-drill.json
 
       - name: Download evidence from upstream jobs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: release-evidence-*
           path: release/evidence
@@ -327,7 +327,7 @@ jobs:
 
       - name: Upload scorecard, audit record and evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-scorecard-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

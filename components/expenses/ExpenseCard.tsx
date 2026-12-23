@@ -124,6 +124,8 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
   return (
     <>
       <motion.div
+        role="group"
+        aria-label={expense.title}
         layout
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}

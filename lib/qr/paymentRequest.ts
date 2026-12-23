@@ -206,7 +206,9 @@ export function createPaymentRequest(input: CreatePaymentRequestInput): PaymentR
 // ─── Encodings ────────────────────────────────────────────────────────────────
 
 export function encodePaymentRequest(request: PaymentRequest): string {
-  return Buffer.from(JSON.stringify(request), "utf8").toString("base64url");
+  // Browser Buffer implementations only expose standard base64.
+  return Buffer.from(JSON.stringify(request), "utf8").toString("base64")
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /**
@@ -217,7 +219,8 @@ export function encodePaymentRequest(request: PaymentRequest): string {
 export function decodePaymentRequest(encoded: string): PaymentRequest {
   let raw: unknown;
   try {
-    raw = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    const base64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    raw = JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
   } catch {
     throw new PaymentRequestError("MALFORMED", "This payment link is damaged.");
   }

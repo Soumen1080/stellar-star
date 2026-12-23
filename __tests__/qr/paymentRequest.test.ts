@@ -151,7 +151,9 @@ describe("app link", () => {
     const request = shareRequest();
     const link = paymentRequestLink("https://app.example/", request);
     expect(link.startsWith("https://app.example/pay?r=")).toBe(true);
-    expect(decodePaymentRequest(new URL(link).searchParams.get("r")!)).toEqual(request);
+    const encoded = new URL(link).searchParams.get("r")!;
+    expect(encoded).toBe(Buffer.from(JSON.stringify(request), "utf8").toString("base64url"));
+    expect(decodePaymentRequest(encoded)).toEqual(request);
   });
 
   it("refuses an altered link instead of showing it as genuine", () => {
