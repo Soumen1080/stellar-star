@@ -44,7 +44,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "Pagination cursor (timestamp or trip ID)",
+            "description": "Opaque keyset cursor: the nextCursor returned by the previous page",
             "schema": {
               "type": "string"
             }
@@ -104,16 +104,11 @@
       },
       "post": {
         "summary": "Create a new trip",
-        "description": "Creates a new trip draft. Supports idempotency via the `Idempotency-Key` header.",
+        "description": "Creates a new trip draft. Requires an `Idempotency-Key` header; a retry with the same key replays the original response.",
         "operationId": "createTrip",
         "parameters": [
           {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Unique UUID to guarantee idempotency across retries",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -146,6 +141,9 @@
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
           },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflictError"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
           }
@@ -166,6 +164,7 @@
             "400",
             "401",
             "403",
+            "409",
             "429"
           ],
           "idempotency": {
@@ -336,8 +335,13 @@
       },
       "post": {
         "summary": "Create an expense",
-        "description": "Adds an expense to a trip.",
+        "description": "Adds an expense to a trip. Requires an `Idempotency-Key` header; a retry with the same key replays the original response.",
         "operationId": "createExpense",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -368,6 +372,9 @@
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
           },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflictError"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
           }
@@ -388,11 +395,12 @@
             "400",
             "401",
             "403",
+            "409",
             "429"
           ],
           "idempotency": {
-            "supported": false,
-            "header": null
+            "supported": true,
+            "header": "Idempotency-Key"
           },
           "limits": {
             "rateLimit": "60 requests per minute per token and IP",
@@ -534,8 +542,13 @@
       },
       "post": {
         "summary": "Register a webhook endpoint",
-        "description": "Registers a new webhook URL. Returns the secret key for HMAC-SHA256 signature verification.",
+        "description": "Registers a new webhook URL. Returns the secret key for HMAC-SHA256 signature verification. Requires an `Idempotency-Key` header.",
         "operationId": "registerWebhook",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -566,6 +579,9 @@
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
           },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflictError"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
           }
@@ -586,11 +602,12 @@
             "400",
             "401",
             "403",
+            "409",
             "429"
           ],
           "idempotency": {
-            "supported": false,
-            "header": null
+            "supported": true,
+            "header": "Idempotency-Key"
           },
           "limits": {
             "rateLimit": "60 requests per minute per token and IP",
@@ -611,6 +628,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -628,6 +648,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflictError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -650,11 +673,12 @@
             "401",
             "403",
             "404",
+            "409",
             "429"
           ],
           "idempotency": {
-            "supported": false,
-            "header": null
+            "supported": true,
+            "header": "Idempotency-Key"
           },
           "limits": {
             "rateLimit": "60 requests per minute per token and IP",
@@ -666,8 +690,13 @@
     "/webhooks/test": {
       "post": {
         "summary": "Dispatch test webhook ping",
-        "description": "Triggers a mock `ping` event to the specified webhook endpoint to verify connectivity.",
+        "description": "Triggers a mock `ping` event to the specified webhook endpoint to verify connectivity. Requires an `Idempotency-Key` header.",
         "operationId": "testWebhook",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -706,6 +735,9 @@
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
           },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflictError"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
           }
@@ -726,11 +758,12 @@
             "400",
             "401",
             "403",
+            "409",
             "429"
           ],
           "idempotency": {
-            "supported": false,
-            "header": null
+            "supported": true,
+            "header": "Idempotency-Key"
           },
           "limits": {
             "rateLimit": "60 requests per minute per token and IP",
@@ -801,7 +834,11 @@
       "get": {
         "summary": "List scoped API tokens",
         "operationId": "listTokens",
-        "security": [],
+        "security": [
+          {
+            "WalletSession": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Token list"
@@ -821,7 +858,7 @@
         },
         "x-api-contract": {
           "authentication": {
-            "mode": "wallet session or X-Wallet-Address; POST /tokens also accepts wallet_address in the body"
+            "mode": "verified wallet session"
           },
           "pagination": {
             "supported": false,
@@ -847,20 +884,23 @@
       "post": {
         "summary": "Create a scoped API token",
         "operationId": "createToken",
-        "security": [],
+        "security": [
+          {
+            "WalletSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "wallet_address"
-                ],
                 "properties": {
-                  "wallet_address": {
-                    "type": "string"
-                  },
                   "name": {
                     "type": "string",
                     "maxLength": 120
@@ -901,7 +941,7 @@
         },
         "x-api-contract": {
           "authentication": {
-            "mode": "wallet session or X-Wallet-Address; POST /tokens also accepts wallet_address in the body"
+            "mode": "verified wallet session"
           },
           "pagination": {
             "supported": false,
@@ -915,8 +955,8 @@
             "429"
           ],
           "idempotency": {
-            "supported": false,
-            "header": null
+            "supported": true,
+            "header": "Idempotency-Key"
           },
           "limits": {
             "rateLimit": "20 requests per minute per wallet and IP",
@@ -929,7 +969,11 @@
       "delete": {
         "summary": "Revoke an API token",
         "operationId": "revokeToken",
-        "security": [],
+        "security": [
+          {
+            "WalletSession": []
+          }
+        ],
         "parameters": [
           {
             "name": "id",
@@ -938,6 +982,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -962,7 +1009,7 @@
         },
         "x-api-contract": {
           "authentication": {
-            "mode": "wallet session or X-Wallet-Address; POST /tokens also accepts wallet_address in the body"
+            "mode": "verified wallet session"
           },
           "pagination": {
             "supported": false,
@@ -977,8 +1024,8 @@
             "429"
           ],
           "idempotency": {
-            "supported": false,
-            "header": null
+            "supported": true,
+            "header": "Idempotency-Key"
           },
           "limits": {
             "rateLimit": "20 requests per minute per wallet and IP",
@@ -1050,11 +1097,30 @@
   },
   "components": {
     "securitySchemes": {
+      "WalletSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
       "BearerAuth": {
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "stk_live_*",
         "description": "Scoped API token issued via the Developer Platform console or `/api/v1/tokens`."
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Required on every write. 8–255 visible ASCII characters; a UUID is recommended. Reuse the same key when retrying the same request: a completed 2xx response is replayed with `Idempotent-Replayed: true`. A missing or malformed key returns 400 (`IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID`) and nothing is executed.",
+        "schema": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 255,
+          "pattern": "^[\\x21-\\x7E]+$"
+        }
       }
     },
     "schemas": {
@@ -1407,6 +1473,9 @@
       },
       "RateLimitError": {
         "description": "Too Many Requests - Rate limit exceeded"
+      },
+      "IdempotencyConflictError": {
+        "description": "Conflict - The Idempotency-Key was already used with a different payload (`IDEMPOTENCY_CONFLICT`), or the original request is still in progress (`IDEMPOTENCY_IN_PROGRESS`, with `Retry-After`)."
       }
     }
   }

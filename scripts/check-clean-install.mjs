@@ -46,7 +46,7 @@ function failureMessage(result, label, source = "") {
 
 function expectSuccess(result, label, source) {
   if (result.status !== 0) throw new Error(failureMessage(result, label, source));
-  return result.stdout.trim();
+  return result.stdout.replace(/\r\n/g, "\n").trim();
 }
 
 const roles = `

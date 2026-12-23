@@ -1,49 +1,12 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
+import { require as requireTs } from "tsx/cjs/api";
 
 const root = path.resolve(import.meta.dirname, "..");
-const sourcePath = path.join(root, "lib/api/openapi.ts");
 const snapshotPath = path.join(root, "docs/api/openapi-v1.snapshot.json");
-const source = fs.readFileSync(sourcePath, "utf8");
-const prefix = "export const OPENAPI_SPEC =";
-const prefixIndex = source.indexOf(prefix);
-const start = prefixIndex + prefix.length;
-const end = source.indexOf(" as const;", start);
-if (prefixIndex < 0 || end < 0) throw new Error("Unable to extract OPENAPI_SPEC.");
-const spec = vm.runInNewContext(`(${source.slice(start, end)})`, Object.create(null), { timeout: 1000 });
-for (const pathItem of Object.values(spec.paths)) {
-  for (const method of ["get", "post", "put", "patch", "delete", "options", "head"]) {
-    const operation = pathItem[method];
-    if (!operation) continue;
-    operation.responses ??= {};
-    operation.responses["400"] ??= { $ref: "#/components/responses/BadRequestError" };
-    operation.responses["401"] ??= { $ref: "#/components/responses/UnauthorizedError" };
-    operation.responses["403"] ??= { $ref: "#/components/responses/ForbiddenError" };
-    operation.responses["429"] ??= { $ref: "#/components/responses/RateLimitError" };
-    const parameters = operation.parameters ?? [];
-    const pageLimit = parameters.find((parameter) => parameter.name === "limit" && parameter.in === "query");
-    const idempotency = parameters.find((parameter) => parameter.name.toLowerCase() === "idempotency-key" && parameter.in === "header");
-    const route = Object.entries(spec.paths).find(([, candidate]) => candidate === pathItem)?.[0] ?? "";
-    const tokenManagement = route.startsWith("/tokens");
-    const scopes = {
-      "GET /trips": ["trips:read"], "POST /trips": ["trips:write"], "GET /trips/{id}": ["trips:read"],
-      "GET /expenses": ["expenses:read"], "POST /expenses": ["expenses:write"], "GET /settlements": ["settlement:read"],
-      "GET /webhooks": ["webhooks:manage"], "POST /webhooks": ["webhooks:manage"], "DELETE /webhooks/{id}": ["webhooks:manage"],
-      "POST /webhooks/test": ["webhooks:manage"], "GET /webhooks/deliveries": ["webhooks:manage"],
-    };
-    operation["x-api-contract"] = {
-      authentication: tokenManagement
-        ? { mode: "wallet session or X-Wallet-Address; POST /tokens also accepts wallet_address in the body" }
-        : { scheme: "BearerAuth", requiredScopes: scopes[`${method.toUpperCase()} ${route}`] ?? [] },
-      pagination: { supported: Boolean(pageLimit), limitParameter: pageLimit?.name ?? null, cursorParameter: parameters.find((parameter) => parameter.name === "cursor")?.name ?? null },
-      errors: Object.keys(operation.responses).filter((status) => Number(status) >= 400),
-      idempotency: idempotency ? { supported: true, header: idempotency.name } : { supported: false, header: null },
-      limits: { rateLimit: tokenManagement ? "20 requests per minute per wallet and IP" : "60 requests per minute per token and IP", pageSize: pageLimit?.schema?.maximum ?? null },
-    };
-  }
-}
+const { getOpenApiDocument } = requireTs("../lib/api/openapi.ts", import.meta.url);
+const spec = getOpenApiDocument();
 
 if (process.argv.includes("--update")) {
   fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
@@ -86,13 +49,15 @@ for (const [route, oldPath] of Object.entries(baseline.paths ?? {})) {
     const nextOp = nextPath[method];
     if (!nextOp) { issues.push(`${method.toUpperCase()} ${route}: operation removed`); continue; }
     if (JSON.stringify(oldOp.security ?? baseline.security) !== JSON.stringify(nextOp.security ?? spec.security)) issues.push(`${method.toUpperCase()} ${route}: auth requirements changed`);
-    for (const parameter of oldOp.parameters ?? []) {
-      const replacement = (nextOp.parameters ?? []).find((candidate) => candidate.name === parameter.name && candidate.in === parameter.in);
+    const oldParameters = (oldOp.parameters ?? []).map((p) => resolveSchema(p, baseline));
+    const nextParameters = (nextOp.parameters ?? []).map((p) => resolveSchema(p, spec));
+    for (const parameter of oldParameters) {
+      const replacement = nextParameters.find((candidate) => candidate.name === parameter.name && candidate.in === parameter.in);
       if (!replacement) issues.push(`${method.toUpperCase()} ${route}: parameter removed (${parameter.name})`);
       if (replacement) checkSchema(parameter.schema, replacement.schema, `${method.toUpperCase()} ${route} parameter ${parameter.name}`);
     }
-    for (const parameter of nextOp.parameters ?? []) {
-      const existed = (oldOp.parameters ?? []).some((candidate) => candidate.name === parameter.name && candidate.in === parameter.in);
+    for (const parameter of nextParameters) {
+      const existed = oldParameters.some((candidate) => candidate.name === parameter.name && candidate.in === parameter.in);
       if (!existed && parameter.required) issues.push(`${method.toUpperCase()} ${route}: new required parameter added (${parameter.name})`);
     }
     if (oldOp.requestBody && !nextOp.requestBody) issues.push(`${method.toUpperCase()} ${route}: request body removed`);

@@ -11,6 +11,7 @@ test.describe("Demo mode boundaries (#518)", () => {
       "Development demo is only available in development builds.",
     );
 
+    test.setTimeout(90_000);
     const serverMutations: string[] = [];
 
     const keypair = await mockWallet(page, Keypair.random());
@@ -74,6 +75,7 @@ test.describe("Demo mode boundaries (#518)", () => {
             paidByMemberId: "m-payer",
             members,
             shares: [
+              { memberId: "m-payer", name: "Alice", walletAddress: payerAddress, amount: "10.0000000", paid: true },
               {
                 memberId: "m-me",
                 name: "Me",

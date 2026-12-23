@@ -10,6 +10,7 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/server";
+import { parseJsonBody } from "@/lib/api/bodyLimits";
 import { runOcrWorker } from "@/lib/receipts/ocr/worker";
 
 export async function POST(request: NextRequest) {
@@ -39,7 +40,9 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Run worker ─────────────────────────────────────────────────────────
-  const body = await request.json().catch(() => ({}));
+  const parsed = await parseJsonBody<{ batchSize?: number }>(request, { route: "/api/ocr/worker", allowEmpty: true });
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.value;
   const batchSize = Math.min(Number(body?.batchSize) || 10, 50);
   const workerId = `api-worker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 

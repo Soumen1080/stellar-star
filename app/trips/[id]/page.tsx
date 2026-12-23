@@ -2,50 +2,50 @@
 
 import { useState, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { TripDialogs, type TripDialog } from "./TripDialogs";
 import { useParams } from "next/navigation";
 import { AuthGuard } from "@/components/auth/AuthGuard";
 import { useDemoMode } from "@/components/auth/DevelopmentDemo";
 import { useDemoTrips } from "@/components/auth/DemoTrips";
-import { ExpenseForm } from "@/components/expenses/ExpenseForm";
-import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
-import { TripForm } from "@/components/trips/TripForm";
-import { SettlementSummary } from "@/components/trips/SettlementSummary"; import { TripDetailHeader } from "@/components/trips/TripDetailHeader";
-import { TripDetailNav } from "@/components/trips/TripDetailNav"; import { TripExpensesPanel } from "@/components/trips/TripExpensesPanel";
-import { TripNotFound } from "@/components/trips/TripNotFound"; import { TripPaymentProgressBanner } from "@/components/trips/TripPaymentProgressBanner";
-import { TripRecurringRules } from "@/components/trips/TripRecurringRules"; import { TripWalletChangeBanner } from "@/components/trips/TripWalletChangeBanner";
-import { TripTabs, type TripTab } from "@/components/trips/TripTabs"; import { RecurringPanel } from "@/components/recurring/RecurringPanel";
-import { TravelWorkspacePanel } from "@/components/trips/workspace/TravelWorkspacePanel"; import { InviteMemberModal } from "@/components/trips/InviteMemberModal";
-import { SaveTripTemplateForm } from "@/components/trips/SaveTripTemplateForm"; import { DuplicateTripFlow } from "@/components/trips/TripCopyFlow";
-import { TripExportMenu } from "@/components/export/TripExportMenu"; import { ReminderSchedulePanel } from "@/components/reminders/ReminderSchedulePanel";
+import { SettlementSummary } from "@/components/trips/SettlementSummary";
+import { TripDetailHeader } from "@/components/trips/TripDetailHeader";
+import { TripDetailNav } from "@/components/trips/TripDetailNav";
+import { TripExpensesPanel } from "@/components/trips/TripExpensesPanel";
+import { TripNotFound } from "@/components/trips/TripNotFound";
+import { TripPaymentProgressBanner } from "@/components/trips/TripPaymentProgressBanner";
+import { TripRecurringRules } from "@/components/trips/TripRecurringRules";
+import { TripWalletChangeBanner } from "@/components/trips/TripWalletChangeBanner";
+import { TripTabs, type TripTab } from "@/components/trips/TripTabs";
+import { RecurringPanel } from "@/components/recurring/RecurringPanel";
+import { TravelWorkspacePanel } from "@/components/trips/workspace/TravelWorkspacePanel";
+import { TripExportMenu } from "@/components/export/TripExportMenu";
+import { ReminderSchedulePanel } from "@/components/reminders/ReminderSchedulePanel";
 import { GuidedOnboardingBanner } from "@/components/onboarding/GuidedOnboardingBanner";
 import type { OnboardingMode } from "@/components/onboarding/GuidedOnboardingModal";
-import { HouseholdCoordinationPanel } from "@/components/household/HouseholdCoordinationPanel"; import { useAuth } from "@/context/AuthContext";
-import { useContractEvents } from "@/hooks/useContractEvents"; import { useExpense } from "@/hooks/useExpense";
-import { useTrip } from "@/hooks/useTrip"; import { useTripAutoSettlement } from "@/hooks/useTripAutoSettlement";
+import { HouseholdCoordinationPanel } from "@/components/household/HouseholdCoordinationPanel";
+import { useAuth } from "@/context/AuthContext";
+import { useContractEvents } from "@/hooks/useContractEvents";
+import { useExpense } from "@/hooks/useExpense";
+import { useTrip } from "@/hooks/useTrip";
+import { useTripAutoSettlement } from "@/hooks/useTripAutoSettlement";
 import { useWallet } from "@/hooks/useWallet";
 import { Spinner } from "@/components/ui/Spinner";
 import { sanitizeMetadata, sanitizeText } from "@/lib/utils";
 import { memberHasPermission, memberRole } from "@/lib/trip/roles";
-import type { RecurringExpenseRule, TripFormData } from "@/types/trip";
+import type { RecurringExpenseRule } from "@/types/trip";
 
 export default function TripDetailPage() {
   const params = useParams<{ id: string }>();
   const safeId = sanitizeText(params?.id ?? "");
   const demo = useDemoMode();
   const demoTrips = useDemoTrips();
-  const { trips = [], getTrip, settleTrip, addExpenseToTrip, updateTrip, deleteTrip, isLoading, refresh } = useTrip();
+  const { getTrip, settleTrip, addExpenseToTrip, updateTrip, isLoading, refresh } = useTrip();
   const { expenses, deleteExpense } = useExpense();
   const { publicKey } = useWallet();
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<TripTab>("expenses");
-  const [showExpenseForm, setShowExpenseForm] = useState(false);
-  const [showInviteModal, setShowInviteModal] = useState(false);
-  const [showSaveTemplate, setShowSaveTemplate] = useState(false);
-  const [showDuplicate, setShowDuplicate] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [savingEdit, setSavingEdit] = useState(false);
+  const [activeDialog, setActiveDialog] = useState<TripDialog | null>(null);
   // The recurring rule the expense form is pre-filled from, if any.
   const [ruleForExpense, setRuleForExpense] = useState<RecurringExpenseRule | null>(null);
   const { success: toastSuccess, error: toastError } = useToast();
@@ -129,28 +129,6 @@ export default function TripDetailPage() {
     callerMember && memberHasPermission(callerMember, "reminders.manage", trip),
   );
 
-  const handleUpdateTrip = async (data: TripFormData) => {
-    if (!updateTrip) return;
-    setSavingEdit(true);
-    try {
-      await updateTrip(trip.id, {
-        name: data.name,
-        description: data.description || undefined,
-        members: data.members,
-        startsOn: data.startsOn || undefined,
-        endsOn: data.endsOn || undefined,
-        recurringRules: data.recurringRules,
-        permissions: data.permissions,
-      });
-      toastSuccess("Trip updated!", `"${sanitizeText(data.name)}" has been updated.`);
-      setShowEditModal(false);
-    } catch (err: any) {
-      toastError("Update failed", sanitizeText(err?.message || "Could not update trip. Please try again."));
-    } finally {
-      setSavingEdit(false);
-    }
-  };
-
   const handleDeleteExpense = async (expenseId: string) => {
     if (!deleteExpense) return;
     try {
@@ -160,19 +138,9 @@ export default function TripDetailPage() {
       toastError("Failed to delete expense", sanitizeText(err?.message || "Could not delete this expense."));
     }
   };
-  const handleDeleteTrip = async () => {
-    if (!deleteTrip) return;
-    try {
-      await deleteTrip(trip.id);
-      setShowDeleteModal(false);
-      toastSuccess("Trip deleted", "The trip has been deleted.");
-    } catch (err: any) {
-      toastError("Failed to delete trip", sanitizeText(err?.message || "Could not delete this trip."));
-    }
-  };
   const openExpenseForm = (rule: RecurringExpenseRule | null) => {
     setRuleForExpense(rule);
-    setShowExpenseForm(true);
+    setActiveDialog("expense");
   };
 
   const onboardingMode: OnboardingMode = isOwner
@@ -193,11 +161,11 @@ export default function TripDetailPage() {
             expenses={tripExpenses}
             currentWallet={publicKey}
             onRoleChanged={refresh}
-            onOpenInvite={canInvite ? () => setShowInviteModal(true) : undefined}
-            onEdit={isOwner && updateTrip ? () => setShowEditModal(true) : undefined}
-            onDelete={isOwner && deleteTrip ? () => setShowDeleteModal(true) : undefined}
-            onSaveTemplate={demo ? undefined : () => setShowSaveTemplate(true)}
-            onDuplicate={() => setShowDuplicate(true)}
+            onOpenInvite={canInvite ? () => setActiveDialog("invite") : undefined}
+            onEdit={isOwner ? () => setActiveDialog("edit") : undefined}
+            onDelete={isOwner ? () => setActiveDialog("delete") : undefined}
+            onSaveTemplate={demo ? undefined : () => setActiveDialog("template")}
+            onDuplicate={() => setActiveDialog("duplicate")}
           />
           <TripRecurringRules
             rules={trip.recurringRules ?? []}
@@ -258,7 +226,7 @@ export default function TripDetailPage() {
                 members={trip.members}
                 currentUserPublicKey={publicKey}
                 onAddExpense={canAddExpenses ? () => openExpenseForm(null) : undefined}
-                onDeleteExpense={deleteExpense ? handleDeleteExpense : undefined}
+                onDeleteExpense={handleDeleteExpense}
               />
             ) : activeTab === "workspace" ? (
               <motion.div key="workspace" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.15 }}>
@@ -307,123 +275,13 @@ export default function TripDetailPage() {
         </main>
       </div>
 
-      <Modal
-        open={showExpenseForm}
-        onClose={() => setShowExpenseForm(false)}
-        title="Add Expense"
-        description={`Add an expense to "${sanitizeText(trip.name)}"`}
-        size="lg"
-      >
-        <ExpenseForm
-          key={ruleForExpense?.id ?? "blank"}
-          currentUserPublicKey={publicKey}
-          currentUserName={user?.displayName}
-          defaultMembers={trip.members}
-          initialValues={
-            ruleForExpense
-              ? {
-                  title: ruleForExpense.title,
-                  totalAmount: ruleForExpense.amount,
-                  splitMode: ruleForExpense.splitMode,
-                  paidByMemberId: ruleForExpense.paidByMemberId,
-                }
-              : undefined
-          }
-          onSuccess={(newExpenseId?: string) => {
-            if (newExpenseId) linkExpenseToTrip(trip.id, newExpenseId);
-            setShowExpenseForm(false);
-          }}
-          onCancel={() => setShowExpenseForm(false)}
-        />
-      </Modal>
-
-      <InviteMemberModal
+      <TripDialogs
+        active={activeDialog}
+        onClose={() => setActiveDialog(null)}
         trip={trip}
-        isOpen={showInviteModal}
-        onClose={() => setShowInviteModal(false)}
+        ruleForExpense={ruleForExpense}
+        linkExpenseToTrip={linkExpenseToTrip}
       />
-
-      <Modal
-        open={showSaveTemplate}
-        onClose={() => setShowSaveTemplate(false)}
-        title="Save as template"
-        description="Reuse this group's members, recurring expenses and permissions."
-        size="lg"
-      >
-        <SaveTripTemplateForm
-          trip={trip}
-          onSaved={() => setShowSaveTemplate(false)}
-          onCancel={() => setShowSaveTemplate(false)}
-        />
-      </Modal>
-
-      <Modal
-        open={showDuplicate}
-        onClose={() => setShowDuplicate(false)}
-        title="Duplicate trip"
-        description="Review and edit everything before the new trip is created."
-        size="lg"
-      >
-        <DuplicateTripFlow
-          trips={trips}
-          initialTripId={trip.id}
-          currentUserPublicKey={publicKey}
-          currentUserName={user?.displayName}
-          onDone={() => setShowDuplicate(false)}
-          onCancel={() => setShowDuplicate(false)}
-        />
-      </Modal>
-      <Modal
-        open={showEditModal}
-        onClose={() => setShowEditModal(false)}
-        title="Edit Trip"
-        description="Update trip details, members, dates, or preferences."
-        size="lg"
-      >
-        <TripForm
-          key={`edit-${trip.id}`}
-          initialData={{
-            name: trip.name,
-            description: trip.description ?? "",
-            members: trip.members,
-            startsOn: trip.startsOn,
-            endsOn: trip.endsOn,
-            recurringRules: trip.recurringRules,
-            permissions: trip.permissions,
-          }}
-          currentUserPublicKey={publicKey}
-          currentUserName={user?.displayName}
-          submitLabel="Save changes"
-          submitting={savingEdit}
-          onSubmit={handleUpdateTrip}
-          onCancel={() => setShowEditModal(false)}
-        />
-      </Modal>
-
-      <Modal
-        open={showDeleteModal}
-        onClose={() => setShowDeleteModal(false)}
-        title="Delete this trip?"
-        description="This permanently removes the trip. Its expenses will not be deleted."
-        size="sm"
-      >
-        <ModalFooter>
-          <button
-            type="button"
-            onClick={() => setShowDeleteModal(false)}
-            className="px-3 py-2 rounded-lg text-sm font-semibold text-[#555] hover:bg-[#F5F5F5] transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleDeleteTrip}
-            className="px-3 py-2 rounded-lg text-sm font-semibold text-white bg-red-600 hover:bg-red-700 transition-colors"
-          >
-            Delete trip
-          </button>
-        </ModalFooter>
-      </Modal>
     </AuthGuard>
   );
 }

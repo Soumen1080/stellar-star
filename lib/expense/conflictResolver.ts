@@ -172,15 +172,21 @@ export function mergeExpenseUpdates(
   }
 
   const isSettled = serverExpense.settled || baseExpense.settled;
-  if (isSettled && proposedUpdates.totalAmount !== undefined && proposedUpdates.totalAmount !== baseExpense.totalAmount) {
+  if (isSettled) {
     return {
       success: false,
       conflict: {
-        fields: ["totalAmount"],
+        fields: ["settled", ...Object.keys(proposedUpdates)],
         reason: "Settled expenses cannot be modified in place. Use a linked correction record instead.",
         serverExpense,
         proposedUpdates,
       },
+    };
+  }
+  if (proposedUpdates.totalAmount !== undefined && !Money.tryParse(proposedUpdates.totalAmount)?.isPositive()) {
+    return {
+      success: false,
+      conflict: { fields: ["totalAmount"], reason: "Total must be a positive amount.", serverExpense, proposedUpdates },
     };
   }
   // If server expense has not changed from base, proposed updates apply directly

@@ -14,6 +14,9 @@ import { test, expect } from "@playwright/test";
 import { mockWallet, mockSupabaseBackend, signUpAndReachDashboard } from "./helpers";
 import { Keypair } from "@stellar/stellar-sdk";
 
+// The first navigation to each route compiles it on the development server.
+test.setTimeout(90_000);
+
 test.beforeEach(async ({ page }) => {
   await mockSupabaseBackend(page);
 });
@@ -47,7 +50,7 @@ test("creates a trip and navigates to its detail page", async ({ page }) => {
   await expect(tripLink).toBeVisible({ timeout: 10_000 });
   await tripLink.click();
 
-  await expect(page).toHaveURL(/\/trips\/.+/);
+  await expect(page).toHaveURL(/\/trips\/.+/, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: /weekend getaway/i })).toBeVisible();
 });
 
@@ -66,7 +69,7 @@ test("creates an expense in a trip and reveals its payment QR code", async ({ pa
   await memberAddressInputs.nth(1).fill(memberKeypair.publicKey());
   await page.getByRole("button", { name: /create trip/i }).click();
   await page.getByRole("link", { name: /road trip/i }).click();
-  await expect(page).toHaveURL(/\/trips\/.+/);
+  await expect(page).toHaveURL(/\/trips\/.+/, { timeout: 30_000 });
 
   // Creating expenses
   await page.getByRole("button", { name: /add expense/i }).click();
@@ -81,8 +84,9 @@ test("creates an expense in a trip and reveals its payment QR code", async ({ pa
   await expenseRow.click();
 
   // QR display
-  const qrToggle = page.getByRole("button", { name: /qr code/i }).first();
+  const qrToggle = page.getByRole("button", { name: "Request QR" });
   await expect(qrToggle).toBeVisible();
   await qrToggle.click();
-  await expect(page.getByText(/scan to pay/i)).toBeVisible();
+  await expect(page.getByLabel("Payment request preview")).toBeVisible();
+  await expect(page.getByText(/Payment QR for SEP-0007 wallets|Transaction QR/i)).toBeVisible();
 });

@@ -81,13 +81,22 @@ BEGIN
 END;
 $inventory$;
 
-INSERT INTO public.trips (name, created_by_wallet, member_wallets)
-VALUES ('Alice trip', 'G_WALLET_ALICE', ARRAY['G_WALLET_ALICE']),
-       ('Bob trip', 'G_WALLET_BOB', ARRAY['G_WALLET_BOB']);
+INSERT INTO public.destination_revisions (slug, revision, action, content, actor_wallet)
+VALUES ('visible', 1, 'publish', '{"name":"Published"}', 'editor'),
+       ('visible', 2, 'save', '{"name":"Draft"}', 'editor'),
+       ('hidden', 1, 'save', '{"name":"Draft"}', 'editor'),
+       ('old', 1, 'publish', '{"name":"Old"}', 'editor'),
+       ('old', 2, 'archive', '{}', 'editor');
+
+INSERT INTO public.trips (name, created_by_wallet, members)
+VALUES ('Alice trip', 'G_WALLET_ALICE', '[{"id":"alice","name":"Alice","walletAddress":"G_WALLET_ALICE","role":"owner"}]'),
+       ('Bob trip', 'G_WALLET_BOB', '[{"id":"bob","name":"Bob","walletAddress":"G_WALLET_BOB","role":"owner"}]');
 INSERT INTO public.expenses (title, total_amount, currency, split_mode, paid_by_member_id,
-                             created_by_wallet, member_wallets)
-VALUES ('Alice expense', '10', 'XLM', 'equal', 'alice', 'G_WALLET_ALICE', ARRAY['G_WALLET_ALICE']),
-       ('Bob expense', '20', 'XLM', 'equal', 'bob', 'G_WALLET_BOB', ARRAY['G_WALLET_BOB']);
+                             created_by_wallet, members, shares)
+VALUES ('Alice expense', '10', 'XLM', 'equal', 'alice', 'G_WALLET_ALICE',
+        '[{"id":"alice","name":"Alice","walletAddress":"G_WALLET_ALICE"}]', '[{"memberId":"alice","amount":"10"}]'),
+       ('Bob expense', '20', 'XLM', 'equal', 'bob', 'G_WALLET_BOB',
+        '[{"id":"bob","name":"Bob","walletAddress":"G_WALLET_BOB"}]', '[{"memberId":"bob","amount":"20"}]');
 
 INSERT INTO public.tenant_quota_limits (wallet_address, objects_limit, bytes_limit,
                                         jobs_per_minute, events_per_minute, requests_per_minute)
@@ -148,6 +157,13 @@ BEGIN
   IF n <> 1 THEN RAISE EXCEPTION 'Alice can see % trips; expected exactly one', n; END IF;
   SELECT count(*) INTO n FROM public.expenses;
   IF n <> 1 THEN RAISE EXCEPTION 'Alice can see % expenses; expected exactly one', n; END IF;
+  INSERT INTO public.reconciliation_queue
+      (trip_id, expense_id, member_id, payer_wallet, member_wallet, amount, amount_stroops)
+    SELECT t.id::text, e.id::text, 'alice', 'G_WALLET_PAYER', 'G_WALLET_ALICE', '10', 100000000
+    FROM public.trips t CROSS JOIN public.expenses e;
+  SELECT count(*) INTO n FROM public.reconciliation_queue;
+  IF n <> 1 THEN RAISE EXCEPTION 'Alice cannot see her queued job'; END IF;
+
   UPDATE public.trips SET name = 'cross-wallet write' WHERE created_by_wallet = 'G_WALLET_BOB';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 0 THEN RAISE EXCEPTION 'Alice updated a Bob trip'; END IF;
@@ -175,6 +191,17 @@ BEGIN
   IF n <> 1 THEN RAISE EXCEPTION 'Bob can see % trips; expected exactly one', n; END IF;
   SELECT count(*) INTO n FROM public.expenses;
   IF n <> 1 THEN RAISE EXCEPTION 'Bob can see % expenses; expected exactly one', n; END IF;
+  IF EXISTS (SELECT FROM public.reconciliation_queue) THEN
+    RAISE EXCEPTION 'Bob can read another wallet job';
+  END IF;
+  BEGIN
+    INSERT INTO public.reconciliation_queue
+      (trip_id, expense_id, member_id, payer_wallet, member_wallet, amount, amount_stroops)
+    VALUES ('other', 'other', 'alice', 'G_WALLET_PAYER', 'G_WALLET_ALICE', '10', 100000000);
+    RAISE EXCEPTION 'Bob enqueued a job for unrelated wallets';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
 END;
 $bob$;
 RESET ROLE;
@@ -187,6 +214,23 @@ BEGIN
   IF n <> 0 THEN RAISE EXCEPTION 'Anonymous caller can read tenant trips'; END IF;
   SELECT count(*) INTO n FROM public.expenses;
   IF n <> 0 THEN RAISE EXCEPTION 'Anonymous caller can read tenant expenses'; END IF;
+  PERFORM count(*) FROM public.live_departures;
+  IF (SELECT content ->> 'name' FROM public.published_destinations WHERE slug = 'visible')
+      IS DISTINCT FROM 'Published' OR EXISTS (
+      SELECT FROM public.published_destinations WHERE slug IN ('hidden', 'old')
+  ) THEN RAISE EXCEPTION 'Invalid anonymous publication visibility'; END IF;
+  IF EXISTS (SELECT FROM public.destination_links WHERE slug = 'hidden')
+     OR NOT EXISTS (SELECT FROM public.destination_links WHERE slug = 'old' AND content IS NULL)
+     OR (SELECT content ->> 'name' FROM public.destination_links WHERE slug = 'visible')
+        IS DISTINCT FROM 'Published' THEN
+    RAISE EXCEPTION 'Invalid anonymous destination links';
+  END IF;
+  BEGIN
+    PERFORM count(*) FROM public.destination_revisions;
+    RAISE EXCEPTION 'Anonymous caller can read drafts';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
 END;
 $anonymous$;
 RESET ROLE;

@@ -18,6 +18,12 @@ import type { Trip } from "@/types/trip";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+jest.mock("@/components/onboarding/AssetReadinessPanel", () => ({
+  AssetReadinessPanel: ({ onReadyChange }: { onReadyChange: (ready: boolean) => void }) => {
+    React.useEffect(() => onReadyChange(true), [onReadyChange]);
+    return null;
+  },
+}));
 jest.mock("@/hooks/useWallet", () => ({ useWallet: jest.fn() }));
 jest.mock("@/hooks/useExpense", () => ({ useExpense: jest.fn() }));
 jest.mock("@/components/ui/Toast", () => ({

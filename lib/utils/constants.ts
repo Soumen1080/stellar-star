@@ -101,6 +101,7 @@ export const APP_VERSION = publicEnv.appVersion ?? "1.0.0";
 
 export const CONTRACT_ID =
   publicEnv.contractId ?? "";
+export const POOL_CONTRACT_ID = publicEnv.poolContractId ?? "";
 
 /**
  * The attestation oracle's *public* key (G...), used client-side only to check

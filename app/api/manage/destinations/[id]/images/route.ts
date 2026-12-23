@@ -417,14 +417,14 @@ export async function PATCH(
       const target = currentImages.find((i) => i.id === body.imageId);
       if (!target) return json({ error: "Image not found." }, 404);
 
-      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      const patch: import("@/types/supabase").Database["public"]["Tables"]["catalog_destination_images"]["Update"] = { updated_at: new Date().toISOString() };
       if (body.focalPoint !== undefined) {
         const focal = validateFocalPoint(body.focalPoint);
         patch.focal_x = focal.x;
         patch.focal_y = focal.y;
       }
       if (typeof body.cropPreset === "string" && CROP_PRESETS.has(body.cropPreset as CropPreset)) {
-        patch.crop_preset = body.cropPreset;
+        patch.crop_preset = body.cropPreset as CropPreset;
       }
       if (typeof body.altText === "string") patch.alt_text = body.altText.trim().slice(0, 500);
       if (typeof body.credit === "string") patch.credit = body.credit.trim().slice(0, 300);

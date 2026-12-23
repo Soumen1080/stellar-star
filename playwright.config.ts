@@ -134,18 +134,25 @@ export default defineConfig({
    * Dev server by default; a real production build when E2E_PRODUCTION_MODE=1.
    * The build must happen inside this command so it inherits the env below —
    * NEXT_PUBLIC_E2E_TEST_MODE is inlined at BUILD time, not at serve time. */
-  webServer: {
+  webServer: [{
+    command: "node e2e/fixtures/postgrest.mjs",
+    url: "http://127.0.0.1:47123/health",
+    reuseExistingServer: false,
+  }, {
     command: PRODUCTION_MODE
       ? "npm run build && npm run start"
       : "npm run dev",
     url: "http://localhost:3000",
     reuseExistingServer: !process.env.CI,
     // A production build needs materially longer than starting a dev server.
-    timeout: PRODUCTION_MODE ? 300_000 : 120_000,
+    timeout: PRODUCTION_MODE ? 600_000 : 120_000,
     env: {
-      NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://example.supabase.co",
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "ci-placeholder-key",
-      SUPABASE_JWT_SECRET: process.env.SUPABASE_JWT_SECRET ?? "e2e-test-only-jwt-secret-not-used-in-production",
+      NEXT_PUBLIC_SUPABASE_URL: "http://localhost:3000",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-key",
+      SUPABASE_SERVICE_ROLE_KEY: "playwright-only-service-role",
+      JWT_ACTIVE_KEY_ID: "playwright",
+      JWT_SIGNING_KEYS: JSON.stringify({ playwright: "e2e-test-only-jwt-secret-not-used-in-production" }),
+      SUPABASE_JWT_SECRET: "e2e-test-only-jwt-secret-not-used-in-production",
       // Build-time flag that activates the E2E wallet seam in
       // lib/stellar/e2eWallet.ts. The server started here (by Playwright) is
       // built/served with this flag, so authenticated-flow tests can drive the
@@ -153,5 +160,5 @@ export default defineConfig({
       // this flag, which removes the seam from the bundle entirely.
       NEXT_PUBLIC_E2E_TEST_MODE: "true",
     },
-  },
+  }],
 });

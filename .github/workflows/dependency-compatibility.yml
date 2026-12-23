@@ -37,8 +37,13 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
+
+      - name: Select and verify npm
+        run: |
+          npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+          npm run check:runtime
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -55,7 +60,7 @@ jobs:
             cargo-${{ runner.os }}-
 
       - name: Install dependencies strictly from lockfile
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       - name: Enforce npm and Cargo lockfiles
         run: npm run supply-chain:locks
@@ -81,6 +86,7 @@ jobs:
         run: |
           npm run openapi:check
           npm run db:types:verify
+          npm run ocr:assets
           npm run test:security-build
 
       - name: Compatibility check — Soroban contract tests (locked)

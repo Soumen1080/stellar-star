@@ -432,7 +432,15 @@ describe("Developer API v1 End-to-End Route Handlers", () => {
   describe("database response mapping & error sanitization (issue #514)", () => {
     function buildFakeRepo(options: { tripsRows?: unknown[]; singleTrip?: unknown; expenseRows?: unknown[] }) {
       return {
+        rpc: async (name: string) => {
+          if (name !== "check_auth_rate_limit") throw new Error("Unexpected RPC " + name);
+          return { data: { allowed: true, remaining: 59, reset_ms: 60000 }, error: null };
+        },
         from: (table: string) => {
+          if (table === "deleted_accounts") {
+            const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: null, error: null }) };
+            return query;
+          }
           if (table === "trips") {
             const chain = {
               select: () => chain,

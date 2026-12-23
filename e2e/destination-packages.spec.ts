@@ -22,7 +22,7 @@ test("route switch revalidates departure and keeps review in sync", async ({ pag
   await size.selectOption("2");
   await date.selectOption({ index: 1 });
   await page.getByRole("radio", { name: /City and coast/ }).press("ArrowRight");
-  await expect(page.getByRole("heading", { name: "Lisbon" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Lisbon", exact: true })).toBeVisible();
   await expect(page.getByText(/Day 3.*Berlenga/)).toBeVisible();
   await expect(page.getByText(/return ferry/)).toBeVisible();
   await expect(page.getByText(/two breakfasts/)).toBeVisible();

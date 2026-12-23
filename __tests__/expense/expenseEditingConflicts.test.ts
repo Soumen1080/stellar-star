@@ -63,7 +63,7 @@ describe("Expense Editing & Conflict Resolution (#315)", () => {
       if (res.success) return;
 
       expect(res.conflict.fields).toContain("settled");
-      expect(res.conflict.reason).toContain("settled and cannot be edited in place");
+      expect(res.conflict.reason).toMatch(/settled expenses cannot be modified in place/i);
     });
 
     it("strictly prevents reducing total amount below already settled shares", () => {
@@ -140,7 +140,7 @@ describe("Expense Editing & Conflict Resolution (#315)", () => {
     it("blocks non-positive, zero, or unparseable totals", () => {
       expect(validateAmount("0", "XLM")).toContain("greater than zero");
       expect(validateAmount("-50", "XLM")).toContain("greater than zero");
-      expect(validateAmount("abc", "XLM")).toContain("valid");
+      expect(validateAmount("abc", "XLM")).toContain("numeric digits");
 
       const resZero = mergeExpenseUpdates(unsettledBaseExpense, unsettledBaseExpense, {
         totalAmount: "0.0000000",

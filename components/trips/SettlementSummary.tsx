@@ -168,6 +168,9 @@ function NetPaymentRow({
   }, [loadPendingForPayer, payment.toWallet]);
 
   const readinessKey = `${publicKey ?? ""}:${payment.fromWallet ?? ""}:${payment.toWallet ?? ""}:${payment.asset}:${payment.amount}`;
+  const handleAssetReady = React.useCallback((ready: boolean) => {
+    setAssetReady({ key: readinessKey, ready });
+  }, [readinessKey]);
 
   const canPay =
     !demo &&
@@ -223,7 +226,7 @@ function NetPaymentRow({
       )}
     >
       {!settled && !!publicKey && publicKey === payment.fromWallet && (
-        <AssetReadinessPanel publicKey={publicKey} assetKey={payment.asset} requiredAmount={payment.amount} recipientAddress={payment.toWallet ?? ""} onReadyChange={(ready) => setAssetReady({ key: readinessKey, ready })} />
+        <AssetReadinessPanel publicKey={publicKey} assetKey={payment.asset} requiredAmount={payment.amount} recipientAddress={payment.toWallet ?? ""} onReadyChange={handleAssetReady} />
       )}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
         <div className="min-w-0">

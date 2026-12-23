@@ -327,7 +327,7 @@ export function ExpenseCard({ expense, currentUserPublicKey, onDelete, tripId }:
                   currentUserPublicKey={currentUserPublicKey}
                 />
 
-                {demo && !expense.voided && !isSettledOrPaid && updateExpense && editingAmount && (
+                {demo && !expense.voided && !isSettledOrPaid && editingAmount && (
                   <form
                     onSubmit={handleSaveAmount}
                     onClick={(event) => event.stopPropagation()}

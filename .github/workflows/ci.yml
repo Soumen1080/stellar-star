@@ -18,7 +18,7 @@ jobs:
   quality:
     name: Lint, Test, Build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:16
@@ -70,8 +70,6 @@ jobs:
         run: |
           psql -h localhost -U postgres -d stellar_star_test -v ON_ERROR_STOP=1 -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;"
           psql -h localhost -U postgres -d stellar_star_test -v ON_ERROR_STOP=1 -f supabase-setup.sql
-          psql -h localhost -U postgres -d stellar_star_test -v ON_ERROR_STOP=1 -f migrations/0019_force_row_level_security.sql
-          psql -h localhost -U postgres -d stellar_star_test -v ON_ERROR_STOP=1 -f migrations/0020_tenant_quotas.sql
           psql -h localhost -U postgres -d stellar_star_test -v ON_ERROR_STOP=1 -f scripts/postgres-rls-check.sql
 
       - name: Verify concurrent tenants cannot exceed quotas
@@ -141,11 +139,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - *setup-node
+      - *verify-runtime
 
       - name: Install dependencies
         run: npm ci --ignore-scripts --include=optional

@@ -1,35 +1,10 @@
-declare const __non_webpack_require__: typeof require | undefined;
-
 /**
  * Lazily loads Node.js crypto in server environments without causing
  * bundlers (Webpack) to drag the Node crypto polyfill into client bundles.
  */
 function getNodeCrypto(): typeof import("crypto") | null {
-  if (typeof window !== "undefined") {
-    return null;
-  }
-  if (
-    typeof process !== "undefined" &&
-    typeof (process as unknown as { getBuiltinModule?: (id: string) => typeof import("crypto") }).getBuiltinModule ===
-      "function"
-  ) {
-    const mod = (
-      process as unknown as { getBuiltinModule: (id: string) => typeof import("crypto") }
-    ).getBuiltinModule("crypto");
-    if (mod) return mod;
-  }
-  try {
-    const req =
-      typeof __non_webpack_require__ !== "undefined"
-        ? __non_webpack_require__
-        : typeof require !== "undefined"
-          ? require
-          : null;
-    if (req) return req("crypto");
-  } catch {
-    // Ignore when require is not available in environment
-  }
-  return null;
+  if (typeof window !== "undefined" || typeof process === "undefined") return null;
+  return process.getBuiltinModule?.("crypto") ?? null;
 }
 
 /**

@@ -345,6 +345,7 @@ export const OPENAPI_SPEC = {
         summary: "Create a scoped API token",
         operationId: "createToken",
         security: [{ WalletSession: [] }],
+        parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { name: { type: "string", maxLength: 120 }, scopes: { type: "array", maxItems: 6, items: { type: "string" } }, expires_in_days: { type: "integer", minimum: 1, maximum: 365 } } } } } },
         responses: { "201": { description: "Token created; full token shown once" }, "400": { $ref: "#/components/responses/BadRequestError" }, "401": { $ref: "#/components/responses/UnauthorizedError" } },
       },
@@ -354,7 +355,10 @@ export const OPENAPI_SPEC = {
         summary: "Revoke an API token",
         operationId: "revokeToken",
         security: [{ WalletSession: [] }],
-        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string" } },
+          { $ref: "#/components/parameters/IdempotencyKey" },
+        ],
         responses: { "200": { description: "Token revoked" }, "401": { $ref: "#/components/responses/UnauthorizedError" }, "404": { $ref: "#/components/responses/NotFoundError" } },
       },
     },
@@ -595,7 +599,13 @@ export function getOpenApiDocument() {
       operation.responses["401"] ??= { $ref: "#/components/responses/UnauthorizedError" };
       operation.responses["403"] ??= { $ref: "#/components/responses/ForbiddenError" };
       operation.responses["429"] ??= { $ref: "#/components/responses/RateLimitError" };
-      const parameters = operation.parameters ?? [];
+      const parameters = (operation.parameters ?? []).map((parameter: any) => {
+        if (!parameter.$ref) return parameter;
+        const name = parameter.$ref.replace(/^#\/components\/parameters\//, "");
+        const resolved = document.components.parameters[name];
+        if (!resolved) throw new Error(`Unknown parameter reference: ${parameter.$ref}`);
+        return resolved;
+      });
       const pageLimit = parameters.find((parameter: any) => parameter.name === "limit" && parameter.in === "query");
       const idempotency = parameters.find((parameter: any) => parameter.name.toLowerCase() === "idempotency-key" && parameter.in === "header");
       const tokenManagement = route.startsWith("/tokens");

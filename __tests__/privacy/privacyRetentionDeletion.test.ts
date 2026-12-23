@@ -24,7 +24,9 @@ describe("Privacy, Retention & Account Deletion (#310)", () => {
       const pageContent = fs.readFileSync(pagePath, "utf8");
       expect(pageContent).toContain("Immutable Blockchain Records");
       expect(pageContent).toContain("Mutable Application Data");
-      expect(pageContent).toContain("Official Retention Schedule");
+      expect(pageContent).toContain("<RetentionSchedule />");
+      const schedule = fs.readFileSync(path.join(rootDir, "app", "privacy", "RetentionSchedule.tsx"), "utf8");
+      expect(schedule).toContain("Official Retention Schedule");
       expect(pageContent).toContain("handleDeleteAccount");
       expect(pageContent).toContain("handleExportData");
     });
@@ -57,9 +59,9 @@ describe("Privacy, Retention & Account Deletion (#310)", () => {
       const deleteCode = fs.readFileSync(deleteRoutePath, "utf8");
       const exportCode = fs.readFileSync(exportRoutePath, "utf8");
 
-      expect(deleteCode).toContain("verifyWalletSession");
+      expect(deleteCode).toContain("authenticateWalletRequest(request");
       expect(deleteCode).toContain("executeAccountDeletion");
-      expect(exportCode).toContain("verifyWalletSession");
+      expect(exportCode).toContain("authenticateWalletRequest(request");
     });
 
     it("executes account deletion, removes private data, and anonymizes group participation", async () => {

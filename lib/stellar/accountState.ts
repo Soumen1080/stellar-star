@@ -372,7 +372,7 @@ export function describeOnboardingNeed(
     return { kind: "trustline_unauthorized", asset, state: line };
   }
 
-  const remaining = line.limitStroops - line.balanceStroops - line.sellingLiabilitiesStroops;
+  const remaining = line.limitStroops - line.balanceStroops - line.buyingLiabilitiesStroops;
   if (remaining <= 0n) {
     return { kind: "trustline_at_limit", asset, state: line };
   }

@@ -184,6 +184,11 @@ These routes are narrow and documented. Each one is protected some other way.
 | --- | --- | --- | --- |
 | `/api/recurring/run` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. Drafts are unique on (template_id, occurrence_date), so overlapping or repeated runs create nothing new. |
 | `/api/idempotency/cleanup` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. The retention sweep is batched and convergent: re-running only finds less to redact or delete. |
+| `/api/bookings/quote` | POST | draft | Each request produces a separate expiring quote. Quotes reserve no seats and cannot collect a payment. |
+| `/api/bookings` | POST | versioned | Unique quote IDs prevent duplicate bookings. Later commands require the current booking version. |
+| `/api/manage/destinations` | POST | versioned | An expected revision and unique slug plus revision prevent a second append. |
+| `/api/manage/destinations/[id]/images` | POST, PATCH, DELETE | draft | Asset hashes deduplicate stored content. Uploads can create separate gallery entries. Edits target explicit image IDs. |
+| `/api/manage/pricing` | POST | draft | Drafts are distinct. Activation and retirement lock the price and check the previous state and overlapping schedules. |
 | `/api/reminders/run` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. Each schedule's next_run_at advances after a send, and per-pair rate limits suppress duplicates. |
 | `/api/receipts/retention` | GET, POST | scheduled-job | Vercel Cron with CRON_SECRET. Purging an already-purged receipt is a no-op. |
 | `/api/outbox/worker` | POST | scheduled-job | CRON_SECRET-authenticated worker. Outbox rows are claimed with leases and delivered at least once by design. |

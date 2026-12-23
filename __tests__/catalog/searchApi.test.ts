@@ -1,7 +1,7 @@
 import { GET as searchGet } from "@/app/api/destinations/search/route";
 import { GET as suggestionsGet } from "@/app/api/destinations/suggestions/route";
 import { catalog } from "@/lib/catalog/links";
-import { guides } from "@/lib/catalog/guides";
+import { guides, type Guide } from "@/lib/catalog/guides";
 
 jest.mock("@/lib/catalog/links", () => ({
   catalog: jest.fn(),
@@ -10,7 +10,7 @@ jest.mock("@/lib/catalog/links", () => ({
 describe("Destination search & suggestions API routes (#558)", () => {
   beforeEach(() => {
     jest.resetAllMocks();
-    const map = new Map(guides);
+    const map = new Map<string, Guide | null>(guides);
     // Simulate a withdrawn/archived destination that mentions Kyoto
     map.set("withdrawn-kyoto", null);
     jest.mocked(catalog).mockResolvedValue(map);

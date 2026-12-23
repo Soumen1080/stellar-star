@@ -13,6 +13,8 @@
 
 import type { Action, Destination, Edition } from "@/lib/catalog/publishing";
 import type { CatalogDestination, CatalogPackage, CatalogDeparture } from "./catalog";
+import type { AllowedImageMime, CropPreset, ImageState, ImageVariantMap } from "@/lib/catalog/images";
+import type { Rule } from "@/lib/bookings/feeRules";
 import type {
   HouseholdChoreCompletionRow,
   HouseholdChorePreferenceRow,
@@ -29,6 +31,74 @@ export type Json =
 
 /** Columns the database owns. Clients never send them on insert or update. */
 type ServerManaged = "id" | "created_at" | "updated_at" | "member_wallets";
+
+export type CatalogAssetRow = {
+  id: string;
+  sha256: string;
+  storage_key: string;
+  mime_type: AllowedImageMime;
+  byte_size: number;
+  width: number;
+  height: number;
+  metadata_stripped: boolean;
+  status: "staged" | "ready" | "failed" | "retired";
+  variants: ImageVariantMap;
+  created_by: string;
+  created_at: string;
+};
+
+export type CatalogImageRow = {
+  id: string;
+  destination_id: string;
+  asset_id: string;
+  replaces_id: string | null;
+  position: number;
+  is_cover: boolean;
+  focal_x: number;
+  focal_y: number;
+  crop_preset: CropPreset;
+  alt_text: string;
+  credit: string;
+  usage_permission: string;
+  caption: string;
+  state: ImageState;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DestinationAliasRow = {
+  id: string;
+  destination_id: string;
+  alias: string;
+  normalized: string;
+  locale: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+export type SubscriptionRow = {
+  id: string;
+  provider: string;
+  renewal_cadence: string;
+  next_renewal_at: string;
+  owner_id: string;
+  share_rule: string;
+  expected_amount: number;
+  currency: string;
+  cancellation_notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SubscriptionPriceRow = {
+  id: string;
+  subscription_id: string;
+  amount: number;
+  currency: string;
+  effective_at: string;
+  recorded_at: string;
+};
 
 export type DestinationRevisionRow = {
   slug: string;
@@ -881,7 +951,61 @@ export type ReconciliationWorkerRunRow = {
 export type Database = {
   public: {
     Tables: {
-      booking_prices: { Row: import("@/lib/bookings/feeRules").Rule; Insert: never; Update: never; Relationships: [] };
+      booking_prices: { Row: Rule; Insert: never; Update: never; Relationships: [] };
+      catalog_destinations: {
+        Row: CatalogDestination;
+        Insert: Omit<CatalogDestination, "id"> & { id?: string };
+        Update: Partial<Omit<CatalogDestination, "id">>;
+        Relationships: [];
+      };
+      catalog_packages: {
+        Row: CatalogPackage;
+        Insert: Omit<CatalogPackage, "id"> & { id?: string };
+        Update: Partial<Omit<CatalogPackage, "id" | "destination_id">>;
+        Relationships: [];
+      };
+      catalog_departures: {
+        Row: CatalogDeparture;
+        Insert: Omit<CatalogDeparture, "id" | "reserved_seats">;
+        Update: Partial<Omit<CatalogDeparture, "id" | "package_id" | "reserved_seats">>;
+        Relationships: [];
+      };
+      catalog_media_assets: {
+        Row: CatalogAssetRow;
+        Insert: Omit<CatalogAssetRow, "created_at">;
+        Update: Partial<Omit<CatalogAssetRow, ServerManaged>>;
+        Relationships: [];
+      };
+      catalog_destination_images: {
+        Row: CatalogImageRow;
+        Insert: Omit<CatalogImageRow, "created_at" | "updated_at">;
+        Update: Partial<Omit<CatalogImageRow, "id" | "created_at">>;
+        Relationships: [{
+          foreignKeyName: "catalog_destination_images_asset_id_fkey";
+          columns: ["asset_id"];
+          isOneToOne: false;
+          referencedRelation: "catalog_media_assets";
+          referencedColumns: ["id"];
+        }];
+      };
+      destination_aliases: {
+        Row: DestinationAliasRow;
+        Insert: Omit<DestinationAliasRow, ServerManaged | "normalized">;
+        Update: Partial<Omit<DestinationAliasRow, ServerManaged | "normalized">>;
+        Relationships: [];
+      };
+      subscriptions: {
+        Row: SubscriptionRow;
+        Insert: Omit<SubscriptionRow, "created_at" | "updated_at">;
+        Update: Partial<Omit<SubscriptionRow, ServerManaged>>;
+        Relationships: [];
+      };
+      subscription_price_history: {
+        Row: SubscriptionPriceRow;
+        Insert: Omit<SubscriptionPriceRow, "recorded_at">;
+        Update: never;
+        Relationships: [];
+      };
       destination_revisions: {
         Row: DestinationRevisionRow;
         Insert: Omit<DestinationRevisionRow, "created_at">;
@@ -1588,6 +1712,7 @@ export type Database = {
       };
     };
     Views: {
+      destination_links: { Row: import("@/lib/catalog/links").Release; Relationships: [] };
       live_departures: { Row: import("@/lib/catalog/availability").Departure; Relationships: [] };
       destination_heads: { Row: Edition; Relationships: [] };
       published_destinations: {

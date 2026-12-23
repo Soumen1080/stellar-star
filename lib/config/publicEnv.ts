@@ -7,6 +7,8 @@ const publicEnv = {
   get contractId()       { return process.env.NEXT_PUBLIC_CONTRACT_ID; },
   get settlementContractId() { return process.env.NEXT_PUBLIC_SETTLEMENT_CONTRACT_ID; },
   get poolContractId()   { return process.env.NEXT_PUBLIC_POOL_CONTRACT_ID; },
+  get verifyContractRelease() { return process.env.NEXT_PUBLIC_VERIFY_CONTRACT_RELEASE; },
+  get expectedWasmSha256() { return process.env.NEXT_PUBLIC_EXPECTED_WASM_SHA256; },
   get settlementAssetId() { return process.env.NEXT_PUBLIC_SETTLEMENT_ASSET_ID; },
   get poolTokenId()      { return process.env.NEXT_PUBLIC_POOL_TOKEN_ID; },
   get horizonUrl()       { return process.env.NEXT_PUBLIC_HORIZON_URL; },

@@ -152,6 +152,7 @@ const SAMPLE_EXPENSE: Expense = {
     { id: "m-me", name: "Bob", walletAddress: CONNECTED_KEY },
   ],
   shares: [
+    { memberId: "m-payer", name: "Alice", walletAddress: PAYER_KEY, amount: "10.0000000", paid: true },
     { memberId: "m-me", name: "Bob", walletAddress: CONNECTED_KEY, amount: "10.0000000", paid: false },
   ],
   createdAt: "2026-10-01T00:00:00.000Z",
@@ -200,8 +201,9 @@ describe("Demo mode boundaries (#518)", () => {
     mockPublicKey = CONNECTED_KEY;
 
     render(wrap(<ExpenseCard expense={SAMPLE_EXPENSE} currentUserPublicKey={CONNECTED_KEY} />));
+    // Ignore the connected wallet's initial read, but count all calls from demo activation.
+    jest.mocked(contract.getPoolBalanceStroops).mockClear();
     fireEvent.click(screen.getByText("Try demo"));
-
     // Expand the expense card.
     fireEvent.click(screen.getByText("Demo Dinner"));
 

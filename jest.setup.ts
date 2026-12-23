@@ -31,6 +31,16 @@ if (!(global as any).TextDecoder) {
   (global as any).TextDecoder = TextDecoder as unknown as typeof global.TextDecoder;
 }
 
+if (typeof window !== "undefined") {
+  // Stellar SDK byte checks must use the same realm as Node Buffers.
+  globalThis.Uint8Array = Object.getPrototypeOf(Buffer.prototype).constructor;
+}
+
+// jsdom lacks fetch. Tests must explicitly mock requests to external services.
+if (!globalThis.fetch) {
+  globalThis.fetch = async () => { throw new Error("Unexpected fetch in jsdom"); };
+}
+
 import * as fc from "fast-check";
 if (process.env.FC_SEED) {
   const seed = parseInt(process.env.FC_SEED, 10);

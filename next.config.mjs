@@ -2,6 +2,13 @@
 const nextConfig = {
   outputFileTracingRoot: process.cwd(),
 
+  // Only the Playwright server uses same-origin PostgREST fixtures.
+  async rewrites() {
+    if (process.env.NEXT_PUBLIC_E2E_TEST_MODE !== "true" ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL !== "http://localhost:3000") return [];
+    return [{ source: "/rest/v1/:path*", destination: "http://127.0.0.1:47123/rest/v1/:path*" }];
+  },
+
   // ── Images ────────────────────────────────────────────────────────────────
   images: {
     remotePatterns: [

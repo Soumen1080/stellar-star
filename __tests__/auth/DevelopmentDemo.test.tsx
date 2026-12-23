@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DevelopmentDemo, DemoButton } from "@/components/auth/DevelopmentDemo";
 import { DEMO_TRIPS_STORAGE_KEY } from "@/components/auth/DemoTrips";
 import { AuthGuard } from "@/components/auth/AuthGuard";
@@ -204,7 +204,7 @@ it("retires the demo when a wallet session appears", () => {
 });
 
 describe("DemoTrips collection and trip lifecycle", () => {
-  it("validates, creates, retains dates/preferences/members, opens by ID after refresh, and never hits Supabase or localStorage", () => {
+  it("validates, creates, retains dates/preferences/members, opens by ID after refresh, and never hits Supabase or localStorage", async () => {
     const view = renderWithProviders(<TripsPage />);
     fireEvent.click(screen.getByText("Try demo"));
 
@@ -217,10 +217,10 @@ describe("DemoTrips collection and trip lifecycle", () => {
     expect(screen.getByText("Trip name is required")).toBeTruthy();
     expect(screen.getByText("Add at least 2 members")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "Kyoto Autumn" } });
+    fireEvent.change(screen.getByLabelText(/^Trip name/), { target: { value: "Kyoto Autumn" } });
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Temples and ramen" } });
-    fireEvent.change(screen.getByLabelText("Member 1 name"), { target: { value: "Suman" } });
-    fireEvent.change(screen.getByLabelText("Member 2 name"), { target: { value: "Asha" } });
+    fireEvent.change(screen.getByLabelText(/^Member 1 name/), { target: { value: "Suman" } });
+    fireEvent.change(screen.getByLabelText(/^Member 2 name/), { target: { value: "Asha" } });
     fireEvent.change(screen.getByLabelText("Starts on"), { target: { value: "2026-10-10" } });
     fireEvent.change(screen.getByLabelText("Ends on"), { target: { value: "2026-10-08" } });
 
@@ -267,7 +267,7 @@ describe("DemoTrips collection and trip lifecycle", () => {
     expect(screen.getByText("Asha")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /workspace/i }));
-    expect(screen.getByText("Shared Travel Workspace")).toBeTruthy();
+    expect(await screen.findByText("Shared Travel Workspace")).toBeTruthy();
 
     // Simulate a full browser refresh and reopen by ID.
     detailFirst.unmount();
@@ -279,38 +279,36 @@ describe("DemoTrips collection and trip lifecycle", () => {
     expect(localStorage.length).toBe(0);
   });
 
-  it("renames a trip while a search filter is active without losing other trips", () => {
-    jest.useFakeTimers();
-
+  it("renames a trip while a search filter is active without losing other trips", async () => {
     renderWithProviders(<TripsPage />);
     fireEvent.click(screen.getByText("Try demo"));
 
-    const createTrip = (name: string) => {
+    const createTrip = async (name: string) => {
       const trigger = screen.queryByRole("button", { name: /new trip/i }) ??
         screen.getByRole("button", { name: /^new$/i });
       fireEvent.click(trigger);
-      fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: name } });
-      fireEvent.change(screen.getByLabelText("Member 1 name"), { target: { value: "Suman" } });
-      fireEvent.change(screen.getByLabelText("Member 2 name"), { target: { value: "Asha" } });
-      fireEvent.submit(screen.getByRole("button", { name: "Create Trip" }).closest("form")!);
+      fireEvent.change(screen.getByLabelText(/^Trip name/), { target: { value: name } });
+      fireEvent.change(screen.getByLabelText(/^Member 1 name/), { target: { value: "Suman" } });
+      fireEvent.change(screen.getByLabelText(/^Member 2 name/), { target: { value: "Asha" } });
+      await act(async () => {
+        fireEvent.submit(screen.getByRole("button", { name: "Create Trip" }).closest("form")!);
+      });
     };
 
-    createTrip("Kyoto Autumn");
-    createTrip("Goa Beach");
+    await createTrip("Kyoto Autumn");
+    await createTrip("Goa Beach");
 
     const searchInput = screen.getByRole("searchbox", { name: /search trips/i });
     fireEvent.change(searchInput, { target: { value: "Kyoto" } });
-    act(() => {
-      jest.advanceTimersByTime(350);
-    });
-
+    await waitFor(() => expect(screen.queryByText("Goa Beach")).toBeNull());
     expect(screen.getByText("Kyoto Autumn")).toBeTruthy();
-    expect(screen.queryByText("Goa Beach")).toBeNull();
 
     // Rename the active match so it drops out of the current search filter.
     fireEvent.click(screen.getByRole("button", { name: /edit/i }));
-    fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "Osaka Spring" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Save changes" }).closest("form")!);
+    fireEvent.change(screen.getByLabelText(/^Trip name/), { target: { value: "Osaka Spring" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("button", { name: "Save changes" }).closest("form")!);
+    });
 
     expect(screen.queryByText("Kyoto Autumn")).toBeNull();
     expect(screen.getByText("No trips match your search.")).toBeTruthy();
@@ -430,9 +428,9 @@ describe("DemoTrips collection and trip lifecycle", () => {
     expect(screen.getByRole("status").textContent).toMatch(/refresh will clear/i);
 
     fireEvent.click(screen.getByRole("button", { name: /new trip/i }));
-    fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "Memory Only Trip" } });
-    fireEvent.change(screen.getByLabelText("Member 1 name"), { target: { value: "Suman" } });
-    fireEvent.change(screen.getByLabelText("Member 2 name"), { target: { value: "Asha" } });
+    fireEvent.change(screen.getByLabelText(/^Trip name/), { target: { value: "Memory Only Trip" } });
+    fireEvent.change(screen.getByLabelText(/^Member 1 name/), { target: { value: "Suman" } });
+    fireEvent.change(screen.getByLabelText(/^Member 2 name/), { target: { value: "Asha" } });
     fireEvent.submit(screen.getByRole("button", { name: "Create Trip" }).closest("form")!);
 
     expect(screen.getByTestId("demo-trip-count").textContent).toBe("1");

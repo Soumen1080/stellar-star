@@ -127,6 +127,17 @@ export async function mockSupabaseBackend(page: Page) {
     const request = route.request();
     const url = new URL(request.url());
     const table = url.pathname.split("/").pop() || "";
+    if (table === "add_expense_to_trip") {
+      const { p_trip_id, p_expense_id } = request.postDataJSON();
+      const trip = tables.trips.find(row => row.id === p_trip_id);
+      if (!trip) return route.fulfill({ status: 404 });
+      const ids = Array.isArray(trip.expense_ids) ? trip.expense_ids : [];
+      trip.expense_ids = [...new Set([...ids, p_expense_id])];
+      return route.fulfill({ json: trip.expense_ids });
+    }
+    // Profiles and expenses written by Next API routes live in the server fixture.
+    if (url.origin === "http://localhost:3000" && (table === "users" || table === "expenses") &&
+        !tables[table].length && request.method() === "GET") return route.continue();
     if (!(table in tables)) return route.continue();
 
     const wantsSingle = (request.headers()["accept"] || "").includes("vnd.pgrst.object");

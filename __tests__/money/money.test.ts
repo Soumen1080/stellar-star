@@ -10,21 +10,25 @@ describe("Money Formatting Engine (S2 Seam)", () => {
     it("should resolve known assets correctly", () => {
       expect(getAssetConfig("XLM")).toEqual({
         decimals: 4,
+        settlementDecimals: 7,
         isFiat: false,
         name: "Stellar Lumens",
       });
       expect(getAssetConfig("USDC")).toEqual({
         decimals: 2,
+        settlementDecimals: 7,
         isFiat: false,
         name: "USDC",
       });
       expect(getAssetConfig("JPY")).toEqual({
         decimals: 0,
+        settlementDecimals: 0,
         isFiat: true,
         name: "Japanese Yen",
       });
       expect(getAssetConfig("USD")).toEqual({
         decimals: 2,
+        settlementDecimals: 2,
         isFiat: true,
         name: "US Dollars",
       });
@@ -33,6 +37,7 @@ describe("Money Formatting Engine (S2 Seam)", () => {
     it("should fallback for unknown tokens", () => {
       expect(getAssetConfig("CUSTOM")).toEqual({
         decimals: 4,
+        settlementDecimals: 7,
         isFiat: false,
         name: "CUSTOM",
       });

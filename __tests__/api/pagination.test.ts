@@ -86,7 +86,7 @@ describe("Server-side pagination and route validation", () => {
       const token = signWalletSession(WALLET);
       const req = new NextRequest("http://localhost:3000/api/trips", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({ name: "" }),
       });
       const res = await postTripsRoute(req);
@@ -131,7 +131,7 @@ describe("Server-side pagination and route validation", () => {
       const token = signWalletSession(WALLET);
       const req = new NextRequest("http://localhost:3000/api/expenses", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({ title: "" }),
       });
       const res = await postExpensesRoute(req);

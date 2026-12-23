@@ -2,7 +2,7 @@
   "$schema": "./manifest.schema.json",
   "formatVersion": "1.0.0",
   "description": "Canonical append-only migration manifest. Append corrections at the next sequence and preserve released IDs, SQL and checksums.",
-  "totalMigrations": 59,
+  "totalMigrations": 65,
   "migrations": [
     {
       "sequence": 1,
@@ -543,7 +543,8 @@
       "name": "0033_reconciliation_claim_ownership",
       "checksum": "0e73fef944a72e6a",
       "sha256": "0e73fef944a72e6a9d559d56f983e4b1cf2d8b8c8d5fad9b41f3f7a856119612",
-      "description": "Wallet-scoped reconciliation claims and atomic settlement completion under a live lease"
+      "description": "Wallet-scoped reconciliation claims and atomic settlement completion under a live lease",
+      "rollback": "Pause workers and drain leases. Restore the previous worker RPCs in a forward migration before restarting workers."
     },
     {
       "sequence": 55,
@@ -553,7 +554,8 @@
       "name": "0034_destination_publishing",
       "checksum": "5d9e838406919d6b",
       "sha256": "5d9e838406919d6bf272a98121c89d7b81087a2a93874659306a498078076761",
-      "description": "Staff drafts and public destination releases (#554)"
+      "description": "Staff drafts and public destination releases (#554)",
+      "rollback": "Stop editorial writes and revert the public reader to the previous release. Preserve revision history."
     },
     {
       "sequence": 56,
@@ -563,7 +565,8 @@
       "name": "0033_destination_catalog",
       "checksum": "5a6558d3f3a1184d",
       "sha256": "5a6558d3f3a1184d30d1ea226e145ffd4274c377290d037d887aabde567b7c96",
-      "description": "Destination catalog and seat allocation"
+      "description": "Destination catalog and seat allocation",
+      "rollback": "Disable catalog writes and seat reservations. Preserve existing bookings and inventory."
     },
     {
       "sequence": 57,
@@ -573,7 +576,8 @@
       "name": "0035_live_departures",
       "checksum": "3234bbb337b6769c",
       "sha256": "3234bbb337b6769c94d3ba2b9fcc5951c1b9975f9ef248e80c29ef0795448ca5",
-      "description": "Published departure inventory"
+      "description": "Published departure inventory",
+      "rollback": "Switch readers back to the previous inventory query before retiring the view."
     },
     {
       "sequence": 58,
@@ -594,6 +598,71 @@
       "checksum": "306151f523591307",
       "sha256": "306151f5235913073d615cf7083f992a66682959525bca0c218a92c456e8fac9",
       "description": "Destination search normalization, editorial aliases, and published-only search index (#558)"
+    },
+    {
+      "sequence": 60,
+      "id": "0019_subscriptions",
+      "version": "0019",
+      "filename": "0019_subscriptions.sql",
+      "name": "0019_subscriptions",
+      "checksum": "ec822ae602b17a4b",
+      "sha256": "ec822ae602b17a4ba9a4878f809dbba45678afc65b89408c06a2999d766e6435",
+      "description": "Subscriptions and price history",
+      "rollback": "Disable renewal jobs and subscription writes. Retain price history for reconciliation."
+    },
+    {
+      "sequence": 61,
+      "id": "0035_destination_links",
+      "version": "0035",
+      "filename": "0035_destination_links.sql",
+      "name": "0035_destination_links",
+      "checksum": "4ae09b44b40fca0b",
+      "sha256": "4ae09b44b40fca0bab89d79726cdc00302fc9c1e8205993d95309ce7a0d419b9",
+      "description": "Public destination links and archive status",
+      "rollback": "Revert link readers to published releases and retain the revision archive."
+    },
+    {
+      "sequence": 62,
+      "id": "0036_booking_pricing",
+      "version": "0036",
+      "filename": "0036_booking_pricing.sql",
+      "name": "0036_booking_pricing",
+      "checksum": "bea9a7e02dfa3f9f",
+      "sha256": "bea9a7e02dfa3f9f661197637f5aa82b64c41abec78bbb70c97699981da091b4",
+      "description": "Booking prices and change history",
+      "rollback": "Freeze pricing changes and restore prior active terms from the price change log in a forward migration."
+    },
+    {
+      "sequence": 63,
+      "id": "0036_quote_storage",
+      "version": "0036",
+      "filename": "0036_quote_storage.sql",
+      "name": "0036_quote_storage",
+      "checksum": "e2bbcd0a69a49cb0",
+      "sha256": "e2bbcd0a69a49cb054dcbc48ece25f12db0705f2dadca1469e525ed9d96cd7ee",
+      "description": "Store booking quotes",
+      "rollback": "Stop issuing quotes. Retain accepted quotes and allow outstanding quotes to expire."
+    },
+    {
+      "sequence": 64,
+      "id": "0037_managed_bookings",
+      "version": "0037",
+      "filename": "0037_managed_bookings.sql",
+      "name": "0037_managed_bookings",
+      "checksum": "3401bf3a75e038bd",
+      "sha256": "3401bf3a75e038bd06ca78954cd77fcee93856a911bbdc4fb80b566d4c56b0a2",
+      "description": "Managed bookings and event history",
+      "rollback": "Pause booking transitions and reconcile outstanding payments against the event log before restoring the prior service."
+    },
+    {
+      "sequence": 65,
+      "id": "0038_tenant_access",
+      "version": "0038",
+      "filename": "0038_tenant_access.sql",
+      "name": "0038_tenant_access",
+      "checksum": "49288f9f1b7ef781",
+      "sha256": "49288f9f1b7ef7815f7f855b178b42a3d65ffb907fdcccfac01eaf13725ba07d",
+      "description": "Restore queue policies and enforce tenant isolation after partitioning and catalog migrations"
     }
   ]
 }

@@ -287,7 +287,7 @@ describe("Demo expenses linked to demo trips (#517)", () => {
 
     // Detailed breakdown shows both asset totals (USDC 15 + XLM 45).
     const detailText = document.body.textContent?.replace(/\u00a0/g, " ") ?? "";
-    expect(detailText).toContain("USDC 15.0000");
+    expect(detailText).toContain("USDC 15.00");
     expect(detailText).toContain("XLM 45.0000");
 
     // General expense list shows Lunch once (45 XLM) alongside Museum Tickets and Firewood.
@@ -313,7 +313,7 @@ describe("Demo expenses linked to demo trips (#517)", () => {
     );
     const tokyoCard = screen.getByText("Tokyo Trip").closest("a")!.textContent?.replace(/\u00a0/g, " ");
     const cabinCard = screen.getByText("Weekend Cabin").closest("a")!.textContent?.replace(/\u00a0/g, " ");
-    expect(tokyoCard).toContain("USDC 15.0000");
+    expect(tokyoCard).toContain("USDC 15.00");
     expect(tokyoCard).toContain("XLM 45.0000");
     expect(cabinCard).toContain("XLM 12.0000");
 

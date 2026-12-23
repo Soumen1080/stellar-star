@@ -116,7 +116,7 @@ export function AuthAccountForm({
       } else if (recovery?.recovery === "switch_mode") {
         switchModeButtonRef.current?.focus();
       } else if (recovery?.recovery === "wait") {
-        if (cooldownSeconds > 0) {
+        if (remainingSeconds(recovery.retryAtMs) > 0) {
           errorAlertRef.current?.focus();
         } else {
           (retryButtonRef.current ?? submitButtonRef.current)?.focus();

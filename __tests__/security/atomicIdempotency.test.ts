@@ -430,7 +430,7 @@ describe("Concurrent write requests and lost responses", () => {
       generateScopedToken({ walletAddress, name: "Expenses", scopes: ["expenses:write"] }).token;
     const firstToken = credential(wallet);
     const secondToken = credential(otherWallet);
-    const input = { trip_id: "retry-trip", title: " Dinner ", total_amount: 20, currency: "xlm" };
+    const input = { trip_id: "retry-trip", title: " Dinner ", total_amount: "20", currency: "xlm" };
     const create = (token: string, body = input) => createExpense(request("/api/v1/expenses", token, body));
 
     // The server completed, but the client discards the original response.
@@ -443,7 +443,7 @@ describe("Concurrent write requests and lost responses", () => {
     expect((await replay.json()).data.id).toBe(afterFirst.expenses[0].id);
     expect(notify).toHaveBeenCalledTimes(1);
 
-    const conflict = await create(firstToken, { ...input, total_amount: 25 });
+    const conflict = await create(firstToken, { ...input, total_amount: "25" });
     expect(conflict.status).toBe(409);
     expect((await conflict.json()).error.code).toBe("IDEMPOTENCY_CONFLICT");
 

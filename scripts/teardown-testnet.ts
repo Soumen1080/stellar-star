@@ -10,8 +10,7 @@
  *  - Optionally merges remaining balances to a drain address if
  *    TESTNET_DRAIN_ADDRESS is set (avoids leaving unfunded accounts forever)
  *
- * The fixture file itself is NOT deleted so that CI artifact upload captures
- * what accounts were used in the run.
+ * The local fixture includes secret keys. Never upload it as an artifact.
  *
  * Usage:
  *   npm run e2e:teardown

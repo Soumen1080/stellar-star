@@ -128,7 +128,10 @@ describe("TravelWorkspacePanel", () => {
     },
   ];
 
+  afterEach(() => { jest.useRealTimers(); });
+
   beforeEach(() => {
+    jest.useFakeTimers({ now: new Date("2026-11-19T10:00:00Z") });
     jest.clearAllMocks();
     mockAppendChoreCompletion.mockImplementation(async (tripId: string, choreId: string) => {
       const workspace = mockTrip.workspace!;

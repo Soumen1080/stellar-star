@@ -8,6 +8,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { readTextBody } from "@/lib/api/bodyLimits";
 import { sanitizeViolationReport } from "@/lib/security/cspViolationReport";
 import { getClientIp, checkRateLimit } from "@/lib/auth/rateLimiter";
 import type { SanitizedCSPViolation, CSPViolationPayload } from "@/types/csp";
@@ -34,7 +35,7 @@ export async function POST(request: NextRequest) {
 
   try {
     let payload: CSPViolationPayload = {};
-    const text = await request.text();
+    const text = await readTextBody(request, { route: "/api/csp/report" });
     if (text) {
       try {
         payload = JSON.parse(text);

@@ -31,20 +31,31 @@ jobs:
   p0-release-gate:
     name: Enforce P0 Mainnet Go/No-Go Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-key
+      SUPABASE_JWT_SECRET: dev-local-jwt-secret-not-for-production-use
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
 
+      - &verify-runtime
+        name: Select and verify npm
+        run: |
+          npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+          npm run check:runtime
+
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       - name: Verify maintenance schedules and scheduler authentication
         run: npm test -- --runInBand __tests__/security/scheduledJobs.test.ts
@@ -54,6 +65,9 @@ jobs:
 
       - name: Validate Proof Links in Documentation
         run: npm run proof:links
+
+      - name: Prepare locked OCR assets
+        run: npm run ocr:assets
 
       - name: Assert No E2E Wallet Bypass in Production Bundle (P0 Security)
         run: npm run test:security-build
@@ -94,10 +108,8 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+      - *setup-node
+      - *verify-runtime
 
       - name: Cache cargo registry and build output
         uses: actions/cache@v4
@@ -145,30 +157,46 @@ jobs:
     timeout-minutes: 20
 
     env:
-      JWT_ACTIVE_KEY_ID: ${{ secrets.JWT_ACTIVE_KEY_ID }}
-      JWT_SIGNING_KEYS: ${{ secrets.JWT_SIGNING_KEYS }}
-      JWT_PREVIOUS_KEYS_UNTIL: ${{ secrets.JWT_PREVIOUS_KEYS_UNTIL }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-key
+      SUPABASE_JWT_SECRET: dev-local-jwt-secret-not-for-production-use
 
     steps:
+      - name: Require main for public promotion
+        if: github.event_name == 'workflow_dispatch' && inputs.target_network == 'PUBLIC' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run PUBLIC promotion from main."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
+      - *setup-node
+      - *verify-runtime
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
-      - name: Fail fast on missing required secrets
+      - name: Validate production build inputs
+        if: github.event_name == 'workflow_dispatch' && inputs.target_network == 'PUBLIC' && github.ref == 'refs/heads/main'
+        env: &production-env
+          NEXT_PUBLIC_STELLAR_NETWORK: PUBLIC
+          NEXT_PUBLIC_CONTRACT_ID: ${{ vars.NEXT_PUBLIC_CONTRACT_ID || secrets.NEXT_PUBLIC_CONTRACT_ID }}
+          SUPABASE_JWT_SECRET: ""
+          JWT_ACTIVE_KEY_ID: ${{ secrets.JWT_ACTIVE_KEY_ID }}
+          JWT_SIGNING_KEYS: ${{ secrets.JWT_SIGNING_KEYS }}
+          JWT_PREVIOUS_KEYS_UNTIL: ${{ secrets.JWT_PREVIOUS_KEYS_UNTIL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         shell: bash
         run: |
           missing=0
+
+          if [ -z "$NEXT_PUBLIC_CONTRACT_ID" ]; then
+            echo "::error::Missing variable or secret NEXT_PUBLIC_CONTRACT_ID"
+            missing=1
+          fi
 
           if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ]; then
             echo "::error::Missing secret NEXT_PUBLIC_SUPABASE_URL"
@@ -194,9 +222,7 @@ jobs:
             echo "One or more required secrets are missing."
             exit 1
           fi
-
-      - name: Validate production configuration (CI gate)
-        run: npm run config:validate -- --production
+          npm run config:validate -- --production
 
       - name: Type check
         run: npx tsc --noEmit
@@ -207,7 +233,13 @@ jobs:
       - name: Test
         run: npm test -- --runInBand
 
-      - name: Build with production-like env
+      - name: Build with CI inputs
+        if: github.event_name != 'workflow_dispatch' || inputs.target_network != 'PUBLIC'
+        run: npm run build
+
+      - name: Build with production inputs
+        if: github.event_name == 'workflow_dispatch' && inputs.target_network == 'PUBLIC' && github.ref == 'refs/heads/main'
+        env: *production-env
         run: npm run build
 
   # ── Release Readiness Scorecard (#447) ──────────────────────────────────────
@@ -231,14 +263,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
+      - *setup-node
+      - *verify-runtime
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       - name: Collect dependency advisory evidence (DEP-02)
         shell: bash
@@ -310,6 +339,7 @@ jobs:
 
   production-deploy-gate:
     name: Production Deployment Release Gate
+    if: github.event_name == 'workflow_dispatch' && inputs.target_network == 'PUBLIC' && github.ref == 'refs/heads/main'
     needs: [p0-release-gate, production-readiness, release-scorecard]
     runs-on: ubuntu-latest
     timeout-minutes: 5

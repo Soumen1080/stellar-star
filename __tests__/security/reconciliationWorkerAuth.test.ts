@@ -257,7 +257,7 @@ describe("GET /api/settlement/reconciliation-worker", () => {
     );
     expect(res.status).toBe(200);
     const [filter, client] = report.mock.calls[0];
-    expect(filter.wallet).toBe(USER_WALLET);
+    expect(filter).toMatchObject({ wallet: USER_WALLET });
     expect(client).toEqual({ kind: "user" });
     expect(createServerClientForToken).toHaveBeenCalledWith(token);
     expect(serviceClient).not.toHaveBeenCalled();

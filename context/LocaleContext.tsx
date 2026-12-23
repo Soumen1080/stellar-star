@@ -47,7 +47,12 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setIsHydrated(true);
-    const saved = localStorage.getItem("stellar-star-locale") as Locale;
+    let saved: Locale | null = null;
+    try {
+      saved = localStorage.getItem("stellar-star-locale") as Locale | null;
+    } catch {
+      // Restricted storage still permits browser language detection.
+    }
     if (saved && VALID_LOCALES.includes(saved)) {
       setLocale(saved);
     } else if (typeof window !== "undefined" && window.navigator) {

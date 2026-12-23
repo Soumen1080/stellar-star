@@ -356,10 +356,11 @@ export async function removeReceipt(
   if (!quotaRow) throw new ReceiptStoreError("That receipt is no longer available.", 404);
   if (quotaRow.status === "removed") return;
   const { error: removeError } = await serviceClient.storage.from(RECEIPT_BUCKET).remove([storagePath]);
-    if (removeError) throw new ReceiptStoreError("Could not delete the stored file.", 502);
+  if (removeError) throw new ReceiptStoreError("Could not delete the stored file.", 502);
 
   // Issue #453: Cryptographically erase object metadata
   await cryptoEraseObject(serviceClient as never, {
+    storageAlreadyRemoved: true,
     bucket: RECEIPT_BUCKET,
     storagePath,
     actorWallet: wallet ?? "system:retention",

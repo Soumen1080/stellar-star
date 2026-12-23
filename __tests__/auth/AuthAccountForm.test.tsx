@@ -196,6 +196,8 @@ describe("Wallet challenge failure recovery (#519)", () => {
   });
 
   it("handles network failure, preserves display name, prevents duplicate submits, and succeeds on retry", async () => {
+    const claims = { wallet_address: WALLET_A, exp: Math.floor(Date.now() / 1000) + 3600 };
+    const token = "test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".test";
     let resolvePendingFetch!: (res: any) => void;
     const fetchMock = jest
       .spyOn(global, "fetch" as any)
@@ -214,7 +216,7 @@ describe("Wallet challenge failure recovery (#519)", () => {
         status: 200,
         headers: new Headers(),
         json: async () => ({
-          token: "jwt-token-retry",
+          token,
           user: {
             id: "u1",
             walletAddress: WALLET_A,
@@ -265,7 +267,7 @@ describe("Wallet challenge failure recovery (#519)", () => {
     await waitFor(() => {
       expect(mockRouter.push).toHaveBeenCalledWith("/dashboard");
     });
-    expect(getAccessToken()).toBe("jwt-token-retry");
+    expect(getAccessToken()).toBe(token);
   });
 
   it("explains a declined wallet signature without hiding challenge contents or claiming success", async () => {

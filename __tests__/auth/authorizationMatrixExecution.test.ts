@@ -18,6 +18,8 @@ import { checkStaffAuthorization } from "@/lib/support/service";
 import { generateScopedToken } from "@/lib/api/tokens";
 
 process.env.SUPABASE_JWT_SECRET = "test-secret-key-for-auth-contract-tests-32-chars";
+process.env.JWT_ACTIVE_KEY_ID = "matrix";
+process.env.JWT_SIGNING_KEYS = JSON.stringify({ matrix: process.env.SUPABASE_JWT_SECRET });
 process.env.CRON_SECRET = "test-cron-secret-1234567890";
 process.env.SUPPORT_STAFF_SECRET = "test-support-secret-32-chars-long";
 process.env.SUPPORT_STAFF_WALLETS = "GDQAXCC66ZI3RLPA72TTWGI2MN6K4LH3JEM6NKXKR7LPJ3R7OYIJF5LV";

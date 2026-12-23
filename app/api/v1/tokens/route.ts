@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
   const wallet = auth.ok ? auth.ctx.actor.wallet.toUpperCase() : null;
   if (!wallet) {
     return NextResponse.json(
-      { error: { code: "UNAUTHORIZED", message: "Wallet authentication required.", status: 401 } },
+      { code: "AUTH_REQUIRED", error: { code: "UNAUTHORIZED", message: "Wallet authentication required.", status: 401 } },
       { status: 401 }
     );
   }
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   const wallet = auth.ok ? auth.ctx.actor.wallet.toUpperCase() : null;
   if (!wallet || typeof wallet !== "string") {
     return NextResponse.json(
-      { error: { code: "UNAUTHORIZED", message: "Wallet address is required.", status: 401 } },
+      { code: "AUTH_REQUIRED", error: { code: "UNAUTHORIZED", message: "Wallet address is required.", status: 401 } },
       { status: 401 }
     );
   }

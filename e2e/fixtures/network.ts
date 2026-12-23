@@ -118,7 +118,7 @@ export const test = base.extend<TestnetFixtures>({
     const envSecret = process.env.TESTNET_PAYER_SECRET;
 
     // Prefer env var (CI), fall back to fixture file (local dev)
-    const secret = envSecret ?? file?.payerSecret;
+    const secret = envSecret || file?.payerSecret;
 
     if (!secret) {
       testInfo.skip(
@@ -160,7 +160,7 @@ export const test = base.extend<TestnetFixtures>({
   recipientKeypair: async ({}, use, testInfo) => {
     const file = loadFixtureFile();
     const envSecret = process.env.TESTNET_RECIPIENT_SECRET;
-    const secret = envSecret ?? file?.recipientSecret;
+    const secret = envSecret || file?.recipientSecret;
 
     if (!secret) {
       testInfo.skip(

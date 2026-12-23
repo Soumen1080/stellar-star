@@ -12674,5 +12674,761 @@ INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, versio
 VALUES ('0034_destination_publishing', 55, '0034_destination_publishing.sql', '0034',
   '5d9e838406919d6bf272a98121c89d7b81087a2a93874659306a498078076761', 'fedc38fb2ac2d0efcb5a624619dd2551abb8df03ceb4588c09886bfbc642d011');
 
+-- Migration 56: 0033_destination_catalog.sql
+-- #552. Places own shared descriptions and images. A package is one itinerary,
+-- priced per seat in the currency's minor units. Slugs are independent of IDs.
+CREATE TABLE public.catalog_destinations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  region text NOT NULL CHECK (btrim(region) <> ''),
+  summary text NOT NULL CHECK (btrim(summary) <> ''),
+  photo_urls text[] NOT NULL DEFAULT '{}',
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'archived'))
+);
+
+CREATE TABLE public.catalog_packages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  destination_id uuid NOT NULL REFERENCES public.catalog_destinations(id) ON DELETE RESTRICT,
+  slug text NOT NULL CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  itinerary text[] NOT NULL,
+  price_minor integer NOT NULL CHECK (price_minor >= 0),
+  currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'archived')),
+  UNIQUE (destination_id, slug),
+  CHECK (array_ndims(itinerary) = 1 AND cardinality(itinerary) > 0 AND array_position(itinerary, NULL) IS NULL),
+  CHECK (array_to_string(itinerary, '') ~ '[^[:space:]]')
+);
+
+CREATE TABLE public.catalog_departures (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  package_id uuid NOT NULL REFERENCES public.catalog_packages(id) ON DELETE RESTRICT,
+  starts_on date NOT NULL CHECK (isfinite(starts_on)),
+  ends_on date NOT NULL CHECK (isfinite(ends_on) AND ends_on >= starts_on),
+  time_zone text NOT NULL,
+  booking_deadline timestamptz NOT NULL CHECK (isfinite(booking_deadline)),
+  capacity integer NOT NULL CHECK (capacity > 0),
+  reserved_seats integer NOT NULL DEFAULT 0 CHECK (reserved_seats BETWEEN 0 AND capacity),
+  status text NOT NULL DEFAULT 'closed' CHECK (status IN ('open', 'closed', 'archived')),
+  UNIQUE (package_id, starts_on),
+  -- Sales end by local midnight at the start of the first travel day.
+  CHECK (booking_deadline <= (starts_on::timestamp AT TIME ZONE time_zone))
+);
+
+ALTER TABLE public.catalog_destinations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.catalog_packages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.catalog_departures ENABLE ROW LEVEL SECURITY;
+
+-- Parent policies also filter the nested lookups. A place remains discoverable
+-- with zero packages or upcoming departures.
+CREATE POLICY catalog_places_visible ON public.catalog_destinations
+  FOR SELECT TO anon, authenticated USING (status = 'published');
+CREATE POLICY catalog_packages_visible ON public.catalog_packages
+  FOR SELECT TO anon, authenticated USING (
+    status = 'published' AND EXISTS (
+      SELECT 1 FROM public.catalog_destinations d WHERE d.id = destination_id
+    )
+  );
+CREATE POLICY catalog_departures_visible ON public.catalog_departures
+  FOR SELECT TO anon, authenticated USING (
+    status = 'open' AND booking_deadline > statement_timestamp() AND reserved_seats < capacity
+    AND EXISTS (SELECT 1 FROM public.catalog_packages p WHERE p.id = package_id)
+  );
+
+REVOKE ALL ON public.catalog_destinations, public.catalog_packages, public.catalog_departures
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.catalog_destinations, public.catalog_packages, public.catalog_departures
+  TO anon, authenticated, service_role;
+-- Editors can archive records, but cannot reassign IDs, move children between
+-- parents, or overwrite the seat count.
+GRANT INSERT, UPDATE (slug, name, region, summary, photo_urls, status)
+  ON public.catalog_destinations TO service_role;
+GRANT INSERT, UPDATE (slug, name, itinerary, price_minor, currency, status)
+  ON public.catalog_packages TO service_role;
+GRANT INSERT (package_id, starts_on, ends_on, time_zone, booking_deadline, capacity, status),
+  UPDATE (starts_on, ends_on, time_zone, booking_deadline, capacity, status)
+  ON public.catalog_departures TO service_role;
+
+-- Only the booking service maps this opaque reference to a customer.
+-- No customer or group data flows back into the public catalog.
+CREATE SCHEMA catalog_private;
+REVOKE ALL ON SCHEMA catalog_private FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA catalog_private TO service_role;
+
+CREATE TABLE catalog_private.booking_snapshots (
+  booking_id uuid PRIMARY KEY,
+  departure_id uuid NOT NULL REFERENCES public.catalog_departures(id) ON DELETE RESTRICT,
+  seats integer NOT NULL CHECK (seats > 0),
+  booked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  destination jsonb NOT NULL,
+  package jsonb NOT NULL,
+  departure jsonb NOT NULL
+);
+CREATE INDEX booking_snapshots_departure ON catalog_private.booking_snapshots (departure_id);
+REVOKE ALL ON catalog_private.booking_snapshots FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON catalog_private.booking_snapshots TO service_role;
+
+-- Serialize sales for one departure, and hold both parents against edits or
+-- archiving until the sale commits. Never trust a client-supplied snapshot.
+CREATE FUNCTION catalog_private.record_booking(p_booking_id uuid, p_departure_id uuid, p_seats integer)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+  offer record;
+BEGIN
+  SELECT d AS destination, p AS package, s AS departure INTO offer
+  FROM public.catalog_departures s
+  JOIN public.catalog_packages p ON p.id = s.package_id
+  JOIN public.catalog_destinations d ON d.id = p.destination_id
+  WHERE s.id = p_departure_id AND s.status = 'open'
+    AND p.status = 'published' AND d.status = 'published'
+  FOR SHARE OF d, p FOR UPDATE OF s;
+
+  IF NOT FOUND OR (offer.departure).booking_deadline <= clock_timestamp()
+     OR p_seats IS NULL OR p_seats NOT BETWEEN 1 AND (offer.departure).capacity - (offer.departure).reserved_seats THEN
+    RAISE EXCEPTION 'Departure unavailable for requested seats' USING ERRCODE = '23514';
+  END IF;
+
+  INSERT INTO catalog_private.booking_snapshots
+    (booking_id, departure_id, seats, destination, package, departure)
+  VALUES (p_booking_id, p_departure_id, p_seats,
+          to_jsonb(offer.destination), to_jsonb(offer.package), to_jsonb(offer.departure));
+
+  UPDATE public.catalog_departures SET reserved_seats = reserved_seats + p_seats
+  WHERE id = p_departure_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION catalog_private.record_booking(uuid, uuid, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION catalog_private.record_booking(uuid, uuid, integer) TO service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0033_destination_catalog', 56, '0033_destination_catalog.sql', '0033',
+  '5a6558d3f3a1184d30d1ea226e145ffd4274c377290d037d887aabde567b7c96', '5d6facea4351f6bdbbf9c1982465b074eddff50dbb927816988c98c84ec69b38');
+
+-- Migration 57: 0035_live_departures.sql
+-- The public RLS policy omits closed and full dates. Only expose published parents.
+CREATE VIEW public.live_departures AS
+SELECT d.id, d.package_id, p.name AS package_name, c.slug, d.starts_on, d.ends_on,
+       d.time_zone, d.booking_deadline, d.capacity, d.capacity - d.reserved_seats AS remaining, d.status
+FROM public.catalog_departures d
+JOIN public.catalog_packages p ON p.id = d.package_id AND p.status = 'published'
+JOIN public.catalog_destinations c ON c.id = p.destination_id AND c.status = 'published'
+JOIN public.published_destinations live ON live.slug = c.slug
+WHERE d.status <> 'archived' AND d.starts_on >= (now() AT TIME ZONE d.time_zone)::date;
+REVOKE ALL ON public.live_departures FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.live_departures TO anon, service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0035_live_departures', 57, '0035_live_departures.sql', '0035',
+  '3234bbb337b6769c94d3ba2b9fcc5951c1b9975f9ef248e80c29ef0795448ca5', '9b0a5c4cabcb417e9617076851b79d5d1ecfb8b7a9aaf698a44e8c044d39ca3c');
+
+-- Migration 58: 0034_catalog_media.sql
+-- ============================================================================
+-- Stellar-Star Migration 0034: Catalog Media Assets & Destination Galleries (#555)
+-- ============================================================================
+-- Rollback: DROP VIEW IF EXISTS public.catalog_destination_covers; DROP FUNCTION IF EXISTS public.catalog_prune_unreferenced_asset(uuid); DROP FUNCTION IF EXISTS public.catalog_media_ref_count(uuid); DROP TABLE IF EXISTS public.catalog_destination_images; DROP TABLE IF EXISTS public.catalog_media_assets;
+--
+-- Guarantees:
+-- 1. Content-addressed media assets (`catalog_media_assets`) store validated,
+--    metadata-stripped files and required responsive variants (thumb/card/detail).
+-- 2. Destination gallery entries (`catalog_destination_images`) keep original
+--    credit, usage_permission, alt_text, caption, and focal point bound to the
+--    image row regardless of gallery position.
+-- 3. `ON DELETE RESTRICT` on `asset_id` ensures replacing or removing one
+--    destination's image can NEVER delete a file still referenced by another
+--    published or staged destination.
+-- 4. Replacements are staged (`state = 'staged'`) until all required responsive
+--    variants are generated and validated; failed replacements never remove or
+--    mutate the published image.
+-- 5. At most one active published cover per destination (partial unique index).
+
+CREATE TABLE IF NOT EXISTS public.catalog_media_assets (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sha256            text NOT NULL UNIQUE CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  storage_key       text NOT NULL UNIQUE CHECK (btrim(storage_key) <> ''),
+  mime_type         text NOT NULL CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  byte_size         integer NOT NULL CHECK (byte_size > 0 AND byte_size <= 8388608),
+  width             integer NOT NULL CHECK (width > 0),
+  height            integer NOT NULL CHECK (height > 0),
+  metadata_stripped boolean NOT NULL DEFAULT false,
+  status            text NOT NULL DEFAULT 'staged' CHECK (status IN ('staged', 'ready', 'failed', 'retired')),
+  variants          jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(variants) = 'object'),
+  created_by        text NOT NULL,
+  created_at        timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.catalog_destination_images (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  destination_id   uuid NOT NULL REFERENCES public.catalog_destinations(id) ON DELETE CASCADE,
+  asset_id         uuid NOT NULL REFERENCES public.catalog_media_assets(id) ON DELETE RESTRICT,
+  replaces_id      uuid REFERENCES public.catalog_destination_images(id) ON DELETE SET NULL,
+  position         integer NOT NULL CHECK (position >= 0),
+  is_cover         boolean NOT NULL DEFAULT false,
+  focal_x          real NOT NULL DEFAULT 0.5 CHECK (focal_x >= 0 AND focal_x <= 1),
+  focal_y          real NOT NULL DEFAULT 0.5 CHECK (focal_y >= 0 AND focal_y <= 1),
+  crop_preset      text NOT NULL DEFAULT 'balanced' CHECK (crop_preset IN ('balanced', 'card-portrait', 'detail-landscape', 'custom')),
+  alt_text         text NOT NULL DEFAULT '' CHECK (char_length(alt_text) <= 500),
+  credit           text NOT NULL DEFAULT '' CHECK (char_length(credit) <= 300),
+  usage_permission text NOT NULL DEFAULT '' CHECK (char_length(usage_permission) <= 300),
+  caption          text NOT NULL DEFAULT '' CHECK (char_length(caption) <= 1000),
+  state            text NOT NULL DEFAULT 'staged' CHECK (state IN ('staged', 'published', 'replaced', 'removed')),
+  created_by       text NOT NULL,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_destination_images_dest_pos
+  ON public.catalog_destination_images (destination_id, state, position);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_destination_images_asset
+  ON public.catalog_destination_images (asset_id);
+
+-- Enforce at most one active published cover image per destination.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_catalog_destination_single_cover
+  ON public.catalog_destination_images (destination_id)
+  WHERE is_cover = true AND state = 'published';
+
+-- Count active references (staged or published) to a shared media asset.
+CREATE OR REPLACE FUNCTION public.catalog_media_ref_count(p_asset_id uuid)
+RETURNS integer
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+  SELECT count(*)::integer
+  FROM public.catalog_destination_images
+  WHERE asset_id = p_asset_id
+    AND state IN ('staged', 'published');
+$$;
+
+-- Safe garbage collection: only retire/delete an asset when zero destinations
+-- (staged or published) reference it.
+CREATE OR REPLACE FUNCTION public.catalog_prune_unreferenced_asset(p_asset_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_refs integer;
+BEGIN
+  SELECT count(*)::integer INTO v_refs
+  FROM public.catalog_destination_images
+  WHERE asset_id = p_asset_id
+    AND state IN ('staged', 'published');
+
+  IF v_refs > 0 THEN
+    RETURN false;
+  END IF;
+
+  UPDATE public.catalog_media_assets
+  SET status = 'retired'
+  WHERE id = p_asset_id AND status <> 'retired';
+
+  RETURN FOUND;
+END;
+$$;
+
+-- Public cover projection including fallback metadata when a destination has no cover.
+CREATE OR REPLACE VIEW public.catalog_destination_covers
+WITH (security_barrier = true) AS
+SELECT
+  d.id AS destination_id,
+  d.slug,
+  i.id AS image_id,
+  a.storage_key,
+  a.mime_type,
+  a.variants,
+  COALESCE(i.focal_x, 0.5) AS focal_x,
+  COALESCE(i.focal_y, 0.5) AS focal_y,
+  COALESCE(i.alt_text, d.name || ' destination preview') AS alt_text,
+  i.credit,
+  i.usage_permission,
+  (i.id IS NULL) AS is_fallback
+FROM public.catalog_destinations d
+LEFT JOIN public.catalog_destination_images i
+  ON i.destination_id = d.id AND i.is_cover = true AND i.state = 'published'
+LEFT JOIN public.catalog_media_assets a
+  ON a.id = i.asset_id AND a.status = 'ready'
+WHERE d.status = 'published';
+
+ALTER TABLE public.catalog_media_assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.catalog_destination_images ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS catalog_media_assets_select_public ON public.catalog_media_assets;
+CREATE POLICY catalog_media_assets_select_public ON public.catalog_media_assets
+  FOR SELECT TO anon, authenticated
+  USING (
+    status = 'ready' AND EXISTS (
+      SELECT 1
+      FROM public.catalog_destination_images i
+      JOIN public.catalog_destinations d ON d.id = i.destination_id
+      WHERE i.asset_id = catalog_media_assets.id
+        AND i.state = 'published'
+        AND d.status = 'published'
+    )
+  );
+
+DROP POLICY IF EXISTS catalog_destination_images_select_public ON public.catalog_destination_images;
+CREATE POLICY catalog_destination_images_select_public ON public.catalog_destination_images
+  FOR SELECT TO anon, authenticated
+  USING (
+    state = 'published' AND EXISTS (
+      SELECT 1
+      FROM public.catalog_destinations d
+      WHERE d.id = catalog_destination_images.destination_id
+        AND d.status = 'published'
+    )
+  );
+
+REVOKE ALL ON public.catalog_media_assets, public.catalog_destination_images FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.catalog_media_assets, public.catalog_destination_images, public.catalog_destination_covers TO anon, authenticated, service_role;
+GRANT INSERT, UPDATE, DELETE ON public.catalog_media_assets, public.catalog_destination_images TO service_role;
+REVOKE ALL ON FUNCTION public.catalog_media_ref_count(uuid), public.catalog_prune_unreferenced_asset(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.catalog_media_ref_count(uuid), public.catalog_prune_unreferenced_asset(uuid) TO service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0034_catalog_media', 58, '0034_catalog_media.sql', '0034',
+  'f9939f120392b013b59e6ba3516fdb435a1c5e8360ffba09f9ded5802e21e752', 'c1f34ed9ff6bd5411762fe450229ae9e64c4e3dd53b4f727051969c58e54c3b6');
+
+-- Migration 59: 0035_destination_search.sql
+-- ============================================================================
+-- Stellar-Star Migration 0035: Destination Search & Editorial Aliases (#558)
+-- ============================================================================
+-- Rollback: DROP VIEW IF EXISTS public.destination_search_documents; DROP TABLE IF EXISTS public.destination_aliases; DROP FUNCTION IF EXISTS public.normalize_search_text(text);
+--
+-- Guarantees:
+-- 1. Single shared normalization rule (`normalize_search_text`): Unicode NFD
+--    decomposition, strips combining diacritical marks (accents), lowercases,
+--    replaces punctuation separators with spaces, and collapses whitespace.
+-- 2. Editorial aliases (`destination_aliases`) store alternate spellings and
+--    local names while keeping the original display spelling intact.
+-- 3. `destination_search_documents` projects ONLY published destinations, so
+--    withdrawn/archived places disappear immediately from both search results
+--    and autocomplete suggestions.
+-- 4. Indexes support fast normalized lookups without duplicating cards.
+
+CREATE OR REPLACE FUNCTION public.normalize_search_text(p_input text)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $$
+  SELECT btrim(
+    regexp_replace(
+      lower(
+        translate(
+          coalesce(p_input, ''),
+          'ÁÀÂÃÄÅĀĂĄáàâãäåāăąÉÈÊËĒĔĖĘĚéèêëēĕėęěÍÌÎÏĨĪĬĮİíìîïĩīĭįıÓÒÔÕÖØŌŎŐóòôõöøōŏőÚÙÛÜŨŪŬŮŰŲúùûüũūŭůűųÑñÇçÝŸýÿŽžŠšČčĆćŁłĐđ',
+          'aaaaaaaaaeeeeeeeeeeiiiiiiiiioooooooooouuuuuuuuuunccyyzzssccclldd'
+        )
+      ),
+      '[^a-z0-9]+',
+      ' ',
+      'g'
+    )
+  );
+$$;
+
+CREATE TABLE IF NOT EXISTS public.destination_aliases (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  destination_id  uuid NOT NULL REFERENCES public.catalog_destinations(id) ON DELETE CASCADE,
+  alias           text NOT NULL CHECK (btrim(alias) <> '' AND char_length(alias) <= 120),
+  normalized      text NOT NULL GENERATED ALWAYS AS (public.normalize_search_text(alias)) STORED,
+  locale          text,
+  created_by      text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (destination_id, normalized)
+);
+
+CREATE INDEX IF NOT EXISTS idx_destination_aliases_normalized
+  ON public.destination_aliases (normalized);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_destinations_norm_name
+  ON public.catalog_destinations (public.normalize_search_text(name))
+  WHERE status = 'published';
+
+CREATE INDEX IF NOT EXISTS idx_catalog_destinations_norm_region
+  ON public.catalog_destinations (public.normalize_search_text(region))
+  WHERE status = 'published';
+
+-- Published-only search index projection. Withdrawn/archived destinations
+-- are excluded at the view layer so they vanish from search and suggestions.
+CREATE OR REPLACE VIEW public.destination_search_documents
+WITH (security_barrier = true) AS
+SELECT
+  d.id,
+  d.slug,
+  d.name,
+  d.region,
+  d.summary,
+  d.photo_urls,
+  public.normalize_search_text(d.name) AS normalized_name,
+  public.normalize_search_text(d.region) AS normalized_region,
+  public.normalize_search_text(d.summary) AS normalized_summary,
+  COALESCE(
+    (SELECT array_agg(a.alias ORDER BY a.alias)
+     FROM public.destination_aliases a
+     WHERE a.destination_id = d.id),
+    ARRAY[]::text[]
+  ) AS aliases,
+  COALESCE(
+    (SELECT array_agg(a.normalized ORDER BY a.normalized)
+     FROM public.destination_aliases a
+     WHERE a.destination_id = d.id),
+    ARRAY[]::text[]
+  ) AS normalized_aliases,
+  COALESCE(
+    (SELECT public.normalize_search_text(string_agg(p.name || ' ' || array_to_string(p.itinerary, ' '), ' '))
+     FROM public.catalog_packages p
+     WHERE p.destination_id = d.id AND p.status = 'published'),
+    ''
+  ) AS normalized_itinerary
+FROM public.catalog_destinations d
+WHERE d.status = 'published';
+
+ALTER TABLE public.destination_aliases ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS destination_aliases_select_published ON public.destination_aliases;
+CREATE POLICY destination_aliases_select_published ON public.destination_aliases
+  FOR SELECT TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.catalog_destinations d
+      WHERE d.id = destination_aliases.destination_id
+        AND d.status = 'published'
+    )
+  );
+
+REVOKE ALL ON public.destination_aliases FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.destination_aliases, public.destination_search_documents TO anon, authenticated, service_role;
+GRANT INSERT, UPDATE, DELETE ON public.destination_aliases TO service_role;
+GRANT EXECUTE ON FUNCTION public.normalize_search_text(text) TO anon, authenticated, service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0035_destination_search', 59, '0035_destination_search.sql', '0035',
+  '306151f5235913073d615cf7083f992a66682959525bca0c218a92c456e8fac9', '16c4c82143cf58686f96ff5bdfc3b790fb65e736d085532d32dbf32f5523e808');
+
+-- Migration 60: 0019_subscriptions.sql
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id TEXT PRIMARY KEY, provider TEXT NOT NULL, renewal_cadence TEXT NOT NULL,
+  next_renewal_at TIMESTAMP NOT NULL, owner_id TEXT NOT NULL, share_rule TEXT NOT NULL,
+  expected_amount NUMERIC NOT NULL, currency TEXT NOT NULL, cancellation_notes TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS subscription_price_history (
+  id TEXT PRIMARY KEY, subscription_id TEXT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  amount NUMERIC NOT NULL, currency TEXT NOT NULL, effective_at TIMESTAMP NOT NULL, recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS subscriptions_renewal_idx ON subscriptions(next_renewal_at);
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0019_subscriptions', 60, '0019_subscriptions.sql', '0019',
+  'ec822ae602b17a4ba9a4878f809dbba45678afc65b89408c06a2999d766e6435', '3f4cb2db1604600b169edd8bd37530ef4f9cc76a0ebbea98c2c35191c657d3a0');
+
+-- Migration 61: 0035_destination_links.sql
+-- Keep archived links distinguishable without exposing drafts or past editions.
+CREATE VIEW public.destination_links WITH (security_barrier = true) AS
+SELECT DISTINCT ON (slug) slug,
+  CASE WHEN action = 'publish' THEN content END AS content
+FROM public.destination_revisions
+WHERE action IN ('publish', 'archive')
+ORDER BY slug, revision DESC;
+REVOKE ALL ON public.destination_links FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.destination_links TO anon, authenticated;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0035_destination_links', 61, '0035_destination_links.sql', '0035',
+  '4ae09b44b40fca0bab89d79726cdc00302fc9c1e8205993d95309ce7a0d419b9', 'e890c7a7663ad19483c3685cb1bfd7f95af0cc6653458a8e44fa6001bea6a5b2');
+
+-- Migration 62: 0036_booking_pricing.sql
+CREATE TABLE public.booking_prices (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  package_id uuid NOT NULL REFERENCES public.catalog_packages,
+  starts_at timestamptz NOT NULL,
+  ends_at timestamptz NOT NULL,
+  zone text NOT NULL,
+  terms jsonb NOT NULL,
+  state text NOT NULL CHECK (state IN ('draft','active','retired')),
+  CHECK (isfinite(starts_at) AND isfinite(ends_at) AND starts_at < ends_at)
+);
+CREATE INDEX booking_price_lookup ON public.booking_prices(package_id, starts_at);
+CREATE TABLE catalog_private.price_changes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  actor text NOT NULL, reason text NOT NULL, previous_value jsonb, new_value jsonb NOT NULL
+);
+ALTER TABLE public.booking_prices ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.booking_prices, catalog_private.price_changes FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.booking_prices TO service_role;
+
+-- Serialize schedule changes per package. Only lifecycle metadata may change.
+CREATE FUNCTION public.change_price(input jsonb, actor_wallet text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+  old_price public.booking_prices;
+  result public.booking_prices;
+  action text := input->>'action';
+  reason text := btrim(input->>'reason');
+BEGIN
+  IF nullif(reason,'') IS NULL OR nullif(actor_wallet,'') IS NULL THEN RAISE EXCEPTION 'Reason required'; END IF;
+  IF action = 'draft' THEN
+    INSERT INTO public.booking_prices(package_id, starts_at, ends_at, zone, terms, state)
+    VALUES ((input->>'package')::uuid, (input->>'start')::date::timestamp AT TIME ZONE (input->>'zone'),
+      (input->>'end')::date::timestamp AT TIME ZONE (input->>'zone'), input->>'zone', input->'terms', 'draft')
+    RETURNING * INTO result;
+  ELSE
+    SELECT * INTO STRICT old_price FROM public.booking_prices WHERE id = (input->>'id')::uuid FOR UPDATE;
+    PERFORM 1 FROM public.catalog_packages WHERE id = old_price.package_id FOR UPDATE;
+    IF action = 'activate' AND old_price.state = 'draft' AND old_price.ends_at > clock_timestamp() THEN
+      IF EXISTS (SELECT FROM public.booking_prices WHERE package_id = old_price.package_id
+          AND state = 'active' AND starts_at < old_price.ends_at AND ends_at > old_price.starts_at)
+        THEN RAISE EXCEPTION 'Overlapping active rule'; END IF;
+      UPDATE public.booking_prices SET state = 'active' WHERE id = old_price.id RETURNING * INTO result;
+    ELSIF action = 'retire' AND old_price.state = 'active' AND old_price.ends_at > clock_timestamp() THEN
+      UPDATE public.booking_prices SET state = 'retired' WHERE id = old_price.id RETURNING * INTO result;
+    ELSE RAISE EXCEPTION 'Invalid price transition';
+    END IF;
+  END IF;
+  INSERT INTO catalog_private.price_changes(actor, reason, previous_value, new_value)
+  VALUES (actor_wallet, reason, to_jsonb(old_price), to_jsonb(result));
+  RETURN to_jsonb(result);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.change_price(jsonb,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.change_price(jsonb,text) TO service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0036_booking_pricing', 62, '0036_booking_pricing.sql', '0036',
+  'bea9a7e02dfa3f9f661197637f5aa82b64c41abec78bbb70c97699981da091b4', 'b78d8aeed3954b16a6f466e1e02db753765a005002e25524c2648f717dbc20ad');
+
+-- Migration 63: 0036_quote_storage.sql
+CREATE TABLE catalog_private.booking_quotes (
+  id uuid PRIMARY KEY,
+  requester text NOT NULL,
+  departure_id uuid NOT NULL REFERENCES public.catalog_departures,
+  price_id uuid NOT NULL REFERENCES public.booking_prices,
+  party integer NOT NULL CHECK (party > 0),
+  expires_at timestamptz NOT NULL,
+  snapshot jsonb NOT NULL
+);
+REVOKE ALL ON catalog_private.booking_quotes FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE FUNCTION public.save_booking_quote(wallet text, offer jsonb) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+  INSERT INTO catalog_private.booking_quotes
+  SELECT (offer->>'id')::uuid, wallet, d.id, r.id, (offer->>'party')::integer,
+    (offer->>'expires')::timestamptz, offer
+  FROM public.live_departures d JOIN public.booking_prices r ON r.package_id = d.package_id
+  WHERE d.id = (offer->>'departure')::uuid AND d.status = 'open' AND d.remaining >= (offer->>'party')::integer
+    AND r.id = (offer->>'version')::uuid AND r.state = 'active' AND r.starts_at <= clock_timestamp()
+    AND (offer->>'expires')::timestamptz <= least(r.ends_at, d.booking_deadline)
+    AND (offer->>'expires')::timestamptz > clock_timestamp();
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.save_booking_quote(text,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.save_booking_quote(text,jsonb) TO service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0036_quote_storage', 63, '0036_quote_storage.sql', '0036',
+  'e2bbcd0a69a49cb054dcbc48ece25f12db0705f2dadca1469e525ed9d96cd7ee', '4194553a4386f5405e94e6519f32c7c3f4e30d4bc3ff4d2fb6d44b18ae61e056');
+
+-- Migration 64: 0037_managed_bookings.sql
+CREATE TABLE catalog_private.managed_bookings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  requester text NOT NULL,
+  departure uuid NOT NULL REFERENCES public.catalog_departures,
+  party integer NOT NULL CHECK (party > 0),
+  quote_id uuid NOT NULL UNIQUE REFERENCES catalog_private.booking_quotes,
+  quote jsonb NOT NULL,
+  state text NOT NULL DEFAULT 'requested',
+  version integer NOT NULL DEFAULT 1,
+  deadline timestamptz NOT NULL
+);
+CREATE TABLE catalog_private.booking_events (
+  booking_id uuid NOT NULL REFERENCES catalog_private.managed_bookings,
+  version integer NOT NULL,
+  previous integer,
+  state text NOT NULL,
+  at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  actor text NOT NULL CHECK (btrim(actor) <> ''),
+  role text NOT NULL CHECK (role IN ('traveler','operator','verifier')),
+  reason text NOT NULL CHECK (btrim(reason) <> ''),
+  supplier_reference text,
+  settlement_reference text UNIQUE,
+  PRIMARY KEY (booking_id, version),
+  FOREIGN KEY (booking_id, previous) REFERENCES catalog_private.booking_events(booking_id, version),
+  CHECK (previous IS NOT DISTINCT FROM nullif(version - 1, 0))
+);
+REVOKE ALL ON catalog_private.managed_bookings, catalog_private.booking_events
+  FROM PUBLIC, anon, authenticated, service_role;
+
+-- Roles are supplied by the authenticated server only. The verifier calls
+-- this RPC directly after independently matching a final payment or refund.
+CREATE FUNCTION public.manage_booking(command jsonb, actor_wallet text, actor_role text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+  b catalog_private.managed_bookings;
+  q catalog_private.booking_quotes;
+  target text := command->>'state';
+  why text := command->>'reason';
+  supplier text;
+  receipt text;
+  history jsonb;
+  conflict boolean := false;
+  cutoff timestamptz;
+BEGIN
+  IF actor_role IS NULL OR actor_role NOT IN ('traveler','operator','verifier') THEN
+    RAISE EXCEPTION 'Denied';
+  END IF;
+  IF target = 'requested' THEN
+    SELECT * INTO STRICT q FROM catalog_private.booking_quotes
+      WHERE id = (command->>'quote')::uuid AND requester = actor_wallet AND actor_role = 'traveler'
+      FOR UPDATE;
+    PERFORM 1 FROM public.booking_prices WHERE id = q.price_id AND state = 'active' FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Refresh quote'; END IF;
+    SELECT d.booking_deadline INTO STRICT cutoff FROM public.catalog_departures d
+      JOIN public.live_departures l ON l.id = d.id
+      WHERE d.id = q.departure_id AND d.status = 'open' AND d.capacity - d.reserved_seats >= q.party
+      FOR SHARE OF d;
+    IF least(cutoff, q.expires_at) <= clock_timestamp() THEN RAISE EXCEPTION 'Refresh quote'; END IF;
+    INSERT INTO catalog_private.managed_bookings(requester, departure, party, quote_id, quote, deadline)
+    VALUES (actor_wallet, q.departure_id, q.party, q.id, q.snapshot, cutoff) RETURNING * INTO b;
+  ELSE
+    SELECT * INTO STRICT b FROM catalog_private.managed_bookings
+      WHERE id = (command->>'id')::uuid AND (actor_role <> 'traveler' OR requester = actor_wallet)
+      FOR UPDATE;
+    IF target IS NOT NULL THEN
+      IF b.version IS DISTINCT FROM (command->>'version')::integer THEN
+        conflict := true;
+      ELSIF actor_role = 'operator' AND target = 'supplier_review' AND b.state = 'requested' THEN
+        NULL;
+      ELSIF actor_role = 'operator' AND target = 'awaiting_payment' AND b.state = 'supplier_review' THEN
+        supplier := nullif(btrim(command->>'supplierReference'), '');
+        IF supplier IS NULL THEN RAISE EXCEPTION 'Reservation required'; END IF;
+        PERFORM catalog_private.record_booking(b.id, b.departure, b.party);
+      ELSIF actor_role = 'operator' AND target = 'declined' AND b.state IN ('requested','supplier_review') THEN
+        NULL;
+      ELSIF actor_role = 'operator' AND target = 'expired' AND b.deadline <= clock_timestamp()
+        AND b.state IN ('requested','supplier_review','awaiting_payment') THEN
+        NULL;
+      ELSIF target = 'cancelled' AND ((actor_role = 'traveler' AND b.state IN ('requested','supplier_review'))
+        OR (actor_role IN ('traveler','operator') AND b.state = 'awaiting_payment')) THEN
+        NULL;
+      ELSIF actor_role IN ('traveler','operator') AND target = 'refund_pending' AND b.state = 'confirmed' THEN
+        NULL;
+      ELSIF actor_role = 'verifier' AND ((target = 'confirmed' AND b.state = 'awaiting_payment')
+          OR (target = 'refunded' AND b.state = 'refund_pending')) THEN
+        receipt := nullif(btrim(command->>'verifiedReference'), '');
+        IF receipt IS NULL OR (command->>'amount') IS DISTINCT FROM (b.quote->>'total')
+          OR (command->>'currency') IS DISTINCT FROM (b.quote->>'currency') THEN
+          RAISE EXCEPTION 'Settlement mismatch';
+        END IF;
+        PERFORM 1 FROM catalog_private.booking_snapshots s JOIN public.catalog_departures d ON d.id = s.departure_id
+          WHERE s.booking_id = b.id AND s.departure_id = b.departure AND s.seats = b.party
+          AND d.reserved_seats >= b.party FOR UPDATE OF d;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Missing allocation'; END IF;
+      ELSE
+        RAISE EXCEPTION 'Invalid transition';
+      END IF;
+
+      IF NOT conflict THEN
+        IF target IN ('supplier_review','awaiting_payment','confirmed') AND b.deadline <= clock_timestamp()
+          THEN RAISE EXCEPTION 'Deadline passed'; END IF;
+        IF (b.state = 'awaiting_payment' AND target IN ('cancelled','expired')) OR target = 'refunded' THEN
+          UPDATE public.catalog_departures SET reserved_seats = reserved_seats - b.party WHERE id = b.departure;
+        END IF;
+        UPDATE catalog_private.managed_bookings SET state = target, version = version + 1
+          WHERE id = b.id RETURNING * INTO b;
+      END IF;
+    END IF;
+  END IF;
+  IF target IS NOT NULL AND NOT conflict THEN
+    INSERT INTO catalog_private.booking_events(booking_id, version, previous, state, actor, role, reason,
+      supplier_reference, settlement_reference)
+    VALUES (b.id, b.version, nullif(b.version - 1, 0), b.state, actor_wallet, actor_role, why, supplier, receipt);
+  END IF;
+  SELECT jsonb_agg(jsonb_build_object('version', version, 'previous', previous, 'state', state,
+    'at', at, 'role', role) ORDER BY version) INTO history
+  FROM catalog_private.booking_events WHERE booking_id = b.id;
+  RETURN to_jsonb(b) || jsonb_build_object('history', history, 'conflict', conflict);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.manage_booking(jsonb,text,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.manage_booking(jsonb,text,text) TO service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0037_managed_bookings', 64, '0037_managed_bookings.sql', '0037',
+  '3401bf3a75e038bd06ca78954cd77fcee93856a911bbdc4fb80b566d4c56b0a2', '0d8bd3a87c88e3f40f725f97397ef04c77ef72ff948e05fc32bd2214fe67114c');
+
+-- Migration 65: 0038_tenant_access.sql
+-- Rollback: forward-only. Keep RLS in force when changing catalog projections.
+-- Apply the same protection as 0019 to tables added since that migration.
+ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.subscription_price_history ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.subscriptions, public.subscription_price_history FROM PUBLIC, anon, authenticated;
+DO $rls$
+DECLARE
+  relation regclass;
+BEGIN
+  FOR relation IN
+    SELECT oid::regclass FROM pg_class
+    WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
+      AND (NOT relrowsecurity OR NOT relforcerowsecurity)
+  LOOP
+    EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', relation);
+    EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', relation);
+  END LOOP;
+END;
+$rls$;
+
+-- Partitioning left the original policies on the old table. Only the worker
+-- may update a lease. Clients can read their own jobs and enqueue new ones.
+DROP POLICY IF EXISTS reconciliation_queue_select_parties ON public.reconciliation_queue;
+CREATE POLICY reconciliation_queue_select_parties ON public.reconciliation_queue
+  FOR SELECT TO authenticated
+  USING (public.current_wallet() IN (member_wallet, payer_wallet));
+DROP POLICY IF EXISTS reconciliation_queue_insert_parties ON public.reconciliation_queue;
+CREATE POLICY reconciliation_queue_insert_parties ON public.reconciliation_queue
+  FOR INSERT TO authenticated
+  WITH CHECK (public.current_wallet() IN (member_wallet, payer_wallet)
+              AND status IN ('not_submitted', 'submitted_not_confirmed')
+              AND attempts = 0 AND lease_token IS NULL);
+
+REVOKE EXECUTE ON FUNCTION public.enforce_financial_transition(),
+  public.guard_settlement_intent_transition() FROM PUBLIC, anon, authenticated;
+
+ALTER VIEW public.catalog_destination_covers SET (security_invoker = true);
+ALTER VIEW public.destination_search_documents SET (security_invoker = true);
+ALTER VIEW public.destination_heads SET (security_invoker = true);
+
+-- Keep the release filters behind a security barrier. Anonymous callers must
+-- never have access to draft revisions or unrestricted departure rows. The
+-- private projections retain their original, narrow column and row filters.
+ALTER VIEW public.published_destinations SET SCHEMA catalog_private;
+ALTER VIEW public.destination_links SET SCHEMA catalog_private;
+ALTER VIEW public.live_departures SET SCHEMA catalog_private;
+ALTER VIEW catalog_private.live_departures SET (security_barrier = true);
+
+CREATE VIEW public.published_destinations WITH (security_invoker = true) AS
+  SELECT slug, revision, content FROM catalog_private.published_destinations;
+CREATE VIEW public.destination_links WITH (security_invoker = true) AS
+  SELECT slug, content FROM catalog_private.destination_links;
+CREATE VIEW public.live_departures WITH (security_invoker = true) AS
+  SELECT id, package_id, package_name, slug, starts_on, ends_on, time_zone,
+         booking_deadline, capacity, remaining, status FROM catalog_private.live_departures;
+REVOKE ALL ON public.published_destinations, public.destination_links, public.live_departures
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.published_destinations TO anon, authenticated, service_role;
+GRANT SELECT ON public.destination_links TO anon, authenticated;
+GRANT SELECT ON public.live_departures TO anon, service_role;
+
+INSERT INTO stellar_migrations.applied (migration_id, sequence, filename, version, sha256, execution_sha256)
+VALUES ('0038_tenant_access', 65, '0038_tenant_access.sql', '0038',
+  '49288f9f1b7ef7815f7f855b178b42a3d65ffb907fdcccfac01eaf13725ba07d', '9d872f0492f7afe774bebd2bb85dba76f8006dc8b584fe3f3fe750fff1cf86dd');
+
 NOTIFY pgrst, 'reload schema';
 COMMIT;

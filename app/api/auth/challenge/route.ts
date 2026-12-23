@@ -10,9 +10,9 @@ import crypto from "crypto";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const AUTH_NOT_CONFIGURED_CODE = "AUTH_NOT_CONFIGURED";
-export const CHALLENGE_UNAVAILABLE_CODE = "CHALLENGE_UNAVAILABLE";
-export const INVALID_WALLET_ADDRESS_CODE = "INVALID_WALLET_ADDRESS";
+const AUTH_NOT_CONFIGURED_CODE = "AUTH_NOT_CONFIGURED";
+const CHALLENGE_UNAVAILABLE_CODE = "CHALLENGE_UNAVAILABLE";
+const INVALID_WALLET_ADDRESS_CODE = "INVALID_WALLET_ADDRESS";
 
 function isServerConfigError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;

@@ -408,17 +408,17 @@ describe("usePayment — retry persistence", () => {
   });
 
   it("ignores stale retryOnChainRecord completion if pending transaction was replaced while mounted", async () => {
+    const { result } = renderHook(() => usePayment({ expenseId: "exp-retry-race" }));
+
+    // Trigger initial pending tx ("tx-persist-hash")
+    await triggerPartialSuccess(result);
+
     let resolvePrecheck!: (value: { ok: boolean; requiredStroops: bigint; balanceStroops: bigint }) => void;
     jest.mocked(precheckPoolBalance).mockReturnValueOnce(
       new Promise((resolve) => {
         resolvePrecheck = resolve;
       }),
     );
-
-    const { result } = renderHook(() => usePayment({ expenseId: "exp-retry-race" }));
-
-    // Trigger initial pending tx ("tx-persist-hash")
-    await triggerPartialSuccess(result);
 
     // Start retry for the first pending hash (paused at precheckPoolBalance).
     let retryPromise!: Promise<void>;

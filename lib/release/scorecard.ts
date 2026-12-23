@@ -237,6 +237,7 @@ interface ManifestEntry {
   id: string;
   filename: string;
   sha256: string;
+  rollback?: string;
 }
 
 function readManifest(fs: RecordingFs, path: string, findings: string[]): ManifestEntry[] | null {
@@ -309,7 +310,9 @@ function checkMigrationRollbackNotes(
     if (entry.sequence < spec.fromSequence) continue;
     const content = fs.read(joinPath(spec.dir, entry.filename));
     if (content === null) continue; // reported by migration-manifest
-    if (!/^\s*--\s*Rollback\b/im.test(content)) {
+    // Released SQL is checksum-locked. Its rollback instructions can be
+    // supplied alongside the immutable migration identity in the manifest.
+    if (!/^\s*--\s*Rollback\b/im.test(content) && !entry.rollback?.trim()) {
       findings.push(`Migration '${entry.filename}' has no "-- Rollback:" notes.`);
     }
   }
@@ -324,10 +327,11 @@ function checkMigrationRollbackNotes(
 export function findTablesWithoutRls(sql: string, exempt: string[] = []): string[] {
   const clean = stripSqlComments(sql);
   const created = new Set<string>();
-  const re = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?"?(\w+)"?([^;(]*)/gi;
+  const re = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?(\w+)"?\s*\.\s*)?"?(\w+)"?([^;(]*)/gi;
   for (const match of clean.matchAll(re)) {
-    if (/PARTITION\s+OF/i.test(match[2])) continue;
-    created.add(match[1].toLowerCase());
+    if (match[1] && match[1].toLowerCase() !== "public") continue;
+    if (/PARTITION\s+OF/i.test(match[3])) continue;
+    created.add(match[2].toLowerCase());
   }
 
   const enabled = new Set<string>();

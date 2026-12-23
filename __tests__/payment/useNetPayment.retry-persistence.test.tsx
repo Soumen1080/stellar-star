@@ -131,8 +131,8 @@ describe("useNetPayment — on-chain recording (Issue #79)", () => {
     expect(recordNetSettlementOnChain).toHaveBeenCalledTimes(1);
     const call = jest.mocked(recordNetSettlementOnChain).mock.calls[0][0];
     expect(call.debts).toEqual([
-      expect.objectContaining({ expenseId: "exp-1", amountXlm: "3" }),
-      expect.objectContaining({ expenseId: "exp-2", amountXlm: "2" }),
+      expect.objectContaining({ expenseId: "exp-1", amountXlm: "3.0000000" }),
+      expect.objectContaining({ expenseId: "exp-2", amountXlm: "2.0000000" }),
     ]);
     expect(call.tripId).toBe("trip-1");
     expect(call.payerPublicKey).toBe(PAYER);
@@ -164,8 +164,8 @@ describe("useNetPayment — on-chain recording (Issue #79)", () => {
     expect(stored).not.toBeNull();
     expect(stored!.txHash).toBe("tx-net-hash");
     expect(stored!.debts).toEqual([
-      expect.objectContaining({ expenseId: "exp-1", amountXlm: "3" }),
-      expect.objectContaining({ expenseId: "exp-2", amountXlm: "2" }),
+      expect.objectContaining({ expenseId: "exp-1", amountXlm: "3.0000000" }),
+      expect.objectContaining({ expenseId: "exp-2", amountXlm: "2.0000000" }),
     ]);
   });
 

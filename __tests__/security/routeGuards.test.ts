@@ -144,6 +144,13 @@ const source = (file: string) => fs.readFileSync(file, "utf8");
  * here needs a security review.
  */
 const SERVICE_ROLE_ROUTES: Record<string, string> = {
+  "app/api/admin/audit/verify/route.ts": "SR-16: staff audit verification",
+  "app/api/admin/objects/crypto-erase/route.ts": "SR-16: staff object erasure",
+  "app/api/admin/objects/rotate/route.ts": "SR-16: staff key rotation",
+  "app/api/bookings/quote/route.ts": "SR-17: price verified by server, bound to wallet",
+  "app/api/bookings/route.ts": "SR-17: verified wallet, publisher gate for operators",
+  "app/api/manage/pricing/route.ts": "SR-15: staff pricing administration",
+  "app/api/ocr/worker/route.ts": "SR-18: authenticated leased OCR worker",
   "app/api/auth/verify/route.ts": "SR-01: provisions the profile after a verified signature",
   "app/api/invitations/verify/route.ts": "SR-02: resolves one hashed invite capability for a preview",
   "app/api/recurring/run/route.ts": "SR-03: cron secret",
@@ -198,12 +205,12 @@ describe("static route checks", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("routes using the guard never also import the service-role client (except SR-08)", () => {
+  it("wallet routes only use service roles for account deletion and private booking RPCs", () => {
     const offenders = files
       .filter((f) => /authenticateWalletRequest|optionalWalletSession/.test(source(f)))
       .filter((f) => /createServiceRoleClient/.test(source(f)))
       .map(rel)
-      .filter((f) => f !== "app/api/account/delete/route.ts");
+      .filter((f) => !["SR-08", "SR-17"].includes(SERVICE_ROLE_ROUTES[f]?.split(":")[0]));
     expect(offenders).toEqual([]);
   });
 

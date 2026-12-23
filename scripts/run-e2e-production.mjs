@@ -22,7 +22,9 @@
  * Usage:  npm run test:e2e:prod [-- --project=chromium]
  */
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 
+const cli = createRequire(import.meta.url).resolve("@playwright/test/cli");
 const passthrough = process.argv.slice(2);
 
 const env = {
@@ -32,8 +34,8 @@ const env = {
 };
 
 const res = spawnSync(
-  process.platform === "win32" ? "npx.cmd" : "npx",
-  ["playwright", "test", ...passthrough],
+  process.execPath,
+  [cli, "test", ...passthrough],
   { stdio: "inherit", env },
 );
 

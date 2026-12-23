@@ -17,11 +17,26 @@ const BOB = "GBXGQJWVLWOYHFLVTKWV5FGHA3LNYY2JQKM7OAJAUEQFU6LPCSEFVXON";
 const MALLORY = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
 
 let db: MemoryDb;
+const mockCounts = new Map<string, number>();
 
 jest.mock("@/lib/supabase/server", () => ({
   isServerSupabaseConfigured: () => true,
-  createServerClientForToken: (token: string) => ({ token }),
-  createServiceRoleClient: () => null,
+  createServerClientForToken: (token: string) => ({
+    token,
+    rpc: async (name: string, args: { p_trip_id: string; p_permission: string }) => ({
+      data: name === "trip_has_permission" && args.p_permission === "reminders.manage" &&
+        args.p_trip_id === "trip-1" && verifyWalletSession(token)?.wallet_address === ALICE,
+      error: null,
+    }),
+  }),
+  createServiceRoleClient: () => ({
+    rpc: async (name: string, args: { p_key: string; p_limit: number }) => {
+      if (name !== "check_auth_rate_limit") throw new Error("Unexpected RPC " + name);
+      const count = (mockCounts.get(args.p_key) ?? 0) + 1;
+      mockCounts.set(args.p_key, count);
+      return { data: { allowed: count <= args.p_limit, remaining: Math.max(0, args.p_limit - count), reset_ms: 60000 }, error: null };
+    },
+  }),
 }));
 jest.mock("@/lib/reminders/repository", () => {
   const actual = jest.requireActual("@/lib/reminders/repository");
@@ -59,6 +74,7 @@ const params = (id: string) => ({ params: Promise.resolve({ id }) });
 
 beforeEach(() => {
   __resetRateLimitsForTests();
+  mockCounts.clear();
   db = memoryDb();
   const expense: Expense = {
     id: "exp-1",

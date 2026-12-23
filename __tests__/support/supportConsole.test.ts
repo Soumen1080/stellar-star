@@ -271,10 +271,14 @@ describe("Support Console & Incident Response (#314)", () => {
   // â”€â”€â”€ 6. API ROUTE ENDPOINTS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   describe("API Route Integration: /api/support/*", () => {
+    beforeEach(() => {
+      jest.replaceProperty(process, "env", { ...process.env, SUPPORT_STAFF_SECRET: "test-support", SPONSOR_OPERATOR_SECRET: "test-operator" });
+    });
+    afterEach(() => { jest.restoreAllMocks(); });
     it("rejects lookup with missing query with 400", async () => {
       const req = new NextRequest("http://localhost:3000/api/support/lookup", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-staff-id": "test-agent-bob" },
+        headers: { "Content-Type": "application/json", "x-staff-secret": "test-support" },
         body: JSON.stringify({ query: "" }),
       });
 
@@ -289,7 +293,7 @@ describe("Support Console & Incident Response (#314)", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-staff-id": "test-agent-bob",
+          "x-staff-secret": "test-support",
         },
         body: JSON.stringify({ query: TEST_CORRELATION_ID }),
       });
@@ -304,7 +308,7 @@ describe("Support Console & Incident Response (#314)", () => {
       // Verify audit logs endpoint returns the access event
       const auditReq = new NextRequest("http://localhost:3000/api/support/audit-logs", {
         method: "GET",
-        headers: { "x-staff-id": "test-agent-bob" },
+        headers: { "x-staff-secret": "test-support" },
       });
       const auditRes = await auditLogsRoute(auditReq);
       expect(auditRes.status).toBe(200);
@@ -317,7 +321,7 @@ describe("Support Console & Incident Response (#314)", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-staff-id": "staff-proposer-sam",
+          "x-staff-secret": "test-support",
           "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
@@ -342,7 +346,7 @@ describe("Support Console & Incident Response (#314)", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-staff-id": "staff-proposer-sam",
+          "x-staff-secret": "test-support",
           "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({ proposalId, approverIdentifier: "staff-proposer-sam" }),
@@ -357,7 +361,7 @@ describe("Support Console & Incident Response (#314)", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-staff-id": "staff-approver-jen",
+          "x-operator-secret": "test-operator",
           "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({ proposalId, approverIdentifier: "staff-approver-jen" }),
@@ -366,7 +370,7 @@ describe("Support Console & Incident Response (#314)", () => {
       expect(distinctApproveRes.status).toBe(200);
       const distinctJson = await distinctApproveRes.json();
       expect(distinctJson.data.status).toBe("executed");
-      expect(distinctJson.data.approvedBy).toBe("staff-approver-jen");
+      expect(distinctJson.data.approvedBy).toBe("operator-secret-key");
     });
   });
 });

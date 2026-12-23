@@ -2,98 +2,68 @@ name: Auto Merge PRs With Closing Issues
 
 on:
   pull_request_target:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    types: [edited, ready_for_review]
+  workflow_run:
+    workflows: ["CI", "Production Check", "Dependency Compatibility & Supply-Chain Scan"]
+    types: [completed]
 
 permissions:
+  actions: read
   contents: write
   pull-requests: write
 
 concurrency:
-  group: auto-merge-pr-${{ github.event.pull_request.number }}
+  group: auto-merge-pr-${{ github.event.pull_request.number || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
   auto-merge:
-    if: ${{ !github.event.pull_request.draft }}
+    if: >-
+      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft) ||
+      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
-
     steps:
-      - name: Inspect pull request
-        id: pr
+      # This privileged workflow only reads GitHub metadata. Never check out the PR.
+      - name: Squash eligible pull requests after successful checks
         uses: actions/github-script@v7
         with:
           script: |
-            const pr = context.payload.pull_request;
-            const body = pr.body || "";
-            const closesIssuePattern = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#\d+\b/i;
-            const hasClosingIssueReference = closesIssuePattern.test(body);
+            const run = context.payload.workflow_run;
+            const candidates = run ? run.pull_requests : [context.payload.pull_request];
+            for (const candidate of candidates || []) {
+              const params = { ...context.repo, pull_number: candidate.number };
+              const { data: pr } = await github.rest.pulls.get(params);
+              if (pr.state !== "open" || pr.draft || pr.head.repo?.id !== pr.base.repo.id) continue;
+              if (pr.head.sha !== (run?.head_sha || candidate.head.sha)) continue;
+              if (!/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#\d+\b/i.test(pr.body || "")) continue;
+              if (!pr.mergeable || pr.mergeable_state !== "clean") {
+                core.info("Waiting for a clean merge state on PR #" + pr.number);
+                continue;
+              }
 
-            const { data: freshPr } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-            });
-
-            core.setOutput("has_closing_issue_reference", String(hasClosingIssueReference));
-            core.setOutput("mergeable_state", freshPr.mergeable_state || "unknown");
-            core.setOutput("is_same_repo", String(freshPr.head.repo.full_name === freshPr.base.repo.full_name));
-            core.setOutput("pull_number", String(freshPr.number));
-
-      - name: Skip when PR body does not close an issue
-        if: steps.pr.outputs.has_closing_issue_reference != 'true'
-        run: echo "Skipping auto-merge because the PR description does not include close/fix/resolve #<issue>."
-
-      - name: Skip forks for safety
-        if: steps.pr.outputs.has_closing_issue_reference == 'true' && steps.pr.outputs.is_same_repo != 'true'
-        run: echo "Skipping auto-merge because this PR branch is from a forked repository."
-
-      - name: Update PR branch from base when needed
-        if: steps.pr.outputs.has_closing_issue_reference == 'true' && steps.pr.outputs.is_same_repo == 'true' && (steps.pr.outputs.mergeable_state == 'behind' || steps.pr.outputs.mergeable_state == 'dirty')
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const pull_number = Number("${{ steps.pr.outputs.pull_number }}");
-
-            try {
-              await github.rest.pulls.updateBranch({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number,
+              const required = ["ci.yml", "production-check.yml"];
+              const files = await github.paginate(github.rest.pulls.listFiles, { ...params, per_page: 100 });
+              const dependency = /^(?:package(?:-lock)?\.json|contract\/Cargo\.(?:toml|lock)|\.github\/(?:workflows\/.*|dependabot\.yml)|scripts\/supply-chain\.mjs|release\/readiness-policy\.json)$/;
+              if (files.length !== pr.changed_files) continue;
+              if (files.some(f => dependency.test(f.filename) || dependency.test(f.previous_filename))) {
+                required.push("dependency-compatibility.yml");
+              }
+              const { data } = await github.rest.actions.listWorkflowRunsForRepo({
+                ...context.repo, event: "pull_request", head_sha: pr.head.sha, per_page: 100,
               });
-            } catch (error) {
-              core.warning(`Unable to update PR #${pull_number} automatically: ${error.message}`);
-            }
-
-      - name: Merge pull request
-        if: steps.pr.outputs.has_closing_issue_reference == 'true' && steps.pr.outputs.is_same_repo == 'true'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const pull_number = Number("${{ steps.pr.outputs.pull_number }}");
-
-            const { data: pr } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number,
-            });
-
-            if (pr.mergeable_state === "dirty") {
-              core.setFailed(`PR #${pull_number} still has merge conflicts after auto-update.`);
-              return;
-            }
-
-            if (!pr.mergeable) {
-              core.setFailed(`PR #${pull_number} is not mergeable (state: ${pr.mergeable_state}).`);
-              return;
-            }
-
-            try {
-              await github.rest.pulls.merge({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number,
-                merge_method: "squash",
+              const ready = required.every(file => {
+                const latest = data.workflow_runs.find(r =>
+                  r.path === ".github/workflows/" + file &&
+                  r.pull_requests.some(p => p.number === pr.number && p.base.sha === pr.base.sha)
+                );
+                return latest?.conclusion === "success";
               });
-            } catch (error) {
-              core.setFailed(`Failed to merge PR #${pull_number}: ${error.message}`);
+              if (!ready) {
+                core.info("Waiting for checks on the current PR and base revisions.");
+                continue;
+              }
+              const result = await github.rest.pulls.merge({
+                ...params, sha: pr.head.sha, merge_method: "squash",
+              });
+              if (!result.data.merged) core.setFailed(result.data.message);
             }

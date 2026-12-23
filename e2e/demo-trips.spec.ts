@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 const USDC_ASSET = "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
 test.describe("Demo trips & expenses linking (#517)", () => {
+  test.setTimeout(90_000);
   test.skip(
     process.env.E2E_PRODUCTION_MODE === "1",
     "Development demo is only available in development builds.",
@@ -22,14 +23,14 @@ test.describe("Demo trips & expenses linking (#517)", () => {
     await page.getByLabel("Member 1 name").fill("Suman");
     await page.getByLabel("Member 2 name").fill("Asha");
     await page.getByRole("button", { name: "Create Trip" }).click();
-    await expect(page.getByText("Tokyo Trip")).toBeVisible();
+    await expect(page.getByText("Tokyo Trip", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: /^new$/i }).click();
     await page.getByLabel("Trip name").fill("Weekend Cabin");
     await page.getByLabel("Member 1 name").fill("Suman");
     await page.getByLabel("Member 2 name").fill("Asha");
     await page.getByRole("button", { name: "Create Trip" }).click();
-    await expect(page.getByText("Weekend Cabin")).toBeVisible();
+    await expect(page.getByText("Weekend Cabin", { exact: true })).toBeVisible();
 
     // Record lunch from Tokyo Trip's expense tab with unequal (custom) shares (2:1).
     await page.getByRole("link", { name: /tokyo trip/i }).click();
@@ -42,15 +43,15 @@ test.describe("Demo trips & expenses linking (#517)", () => {
     await page.getByRole("button", { name: "custom" }).click();
     await page.getByPlaceholder("Weight").first().fill("2");
     await page.getByRole("button", { name: /create expense/i }).click();
-    await expect(page.getByText("Lunch")).toBeVisible();
+    await expect(page.getByText("Lunch", { exact: true })).toBeVisible();
 
     // Edit Lunch amount from 30 -> 45 and verify every view updates from the single record.
-    await page.getByText("Lunch").click();
+    await page.getByText("Lunch", { exact: true }).click();
     await page.getByRole("button", { name: /edit amount/i }).click();
     await page.getByLabel(/edit amount for lunch/i).fill("45");
     await page.getByRole("button", { name: /save amount/i }).click();
 
-    await expect(page.getByText(/45\.0000/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Lunch 45\.0000/ })).toBeVisible();
 
     // Printable summary reflects the updated amount and unequal shares.
     await page.getByRole("link", { name: /pdf summary/i }).click();
@@ -60,8 +61,8 @@ test.describe("Demo trips & expenses linking (#517)", () => {
 
     // General expense list shows Lunch once; Weekend Cabin stays at 0 expenses.
     await page.goto("/expenses");
-    await expect(page.getByText("Lunch")).toHaveCount(1);
-    await expect(page.getByText(/45\.0000/)).toBeVisible();
+    await expect(page.getByText("Lunch", { exact: true })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /Lunch 45\.0000/ })).toBeVisible();
 
     await page.goto("/trips");
     const cabinCard = page.getByRole("link", { name: /weekend cabin/i });
@@ -69,7 +70,7 @@ test.describe("Demo trips & expenses linking (#517)", () => {
 
     // Delete Lunch and confirm its contribution disappears from Tokyo Trip and summary.
     await page.goto(tokyoUrl);
-    await page.getByText("Lunch").click();
+    await page.getByText("Lunch", { exact: true }).click();
     await page.getByRole("button", { name: /^delete$/i }).click();
     await page.getByRole("button", { name: /^delete$/i }).last().click();
     await expect(page.getByText("No expenses in this trip yet.")).toBeVisible();
@@ -121,7 +122,10 @@ test.describe("Demo trips & expenses linking (#517)", () => {
             splitMode: "custom",
             paidByMemberId: "m1",
             members,
-            shares: [{ memberId: "m2", name: "Asha", amount: "10.0000000", paid: false }],
+            shares: [
+              { memberId: "m1", name: "Suman", amount: "20.0000000", paid: true },
+              { memberId: "m2", name: "Asha", amount: "10.0000000", paid: false },
+            ],
             createdAt: "2026-10-01T01:00:00.000Z",
             settled: false,
           },
@@ -134,7 +138,10 @@ test.describe("Demo trips & expenses linking (#517)", () => {
             splitMode: "custom",
             paidByMemberId: "m1",
             members,
-            shares: [{ memberId: "m2", name: "Asha", amount: "5.0000000", paid: false }],
+            shares: [
+              { memberId: "m1", name: "Suman", amount: "10.0000000", paid: true },
+              { memberId: "m2", name: "Asha", amount: "5.0000000", paid: false },
+            ],
             createdAt: "2026-10-01T02:00:00.000Z",
             settled: false,
           },
@@ -147,7 +154,10 @@ test.describe("Demo trips & expenses linking (#517)", () => {
             splitMode: "equal",
             paidByMemberId: "m1",
             members,
-            shares: [{ memberId: "m2", name: "Asha", amount: "6.0000000", paid: false }],
+            shares: [
+              { memberId: "m1", name: "Suman", amount: "6.0000000", paid: true },
+              { memberId: "m2", name: "Asha", amount: "6.0000000", paid: false },
+            ],
             createdAt: "2026-10-01T03:00:00.000Z",
             settled: false,
           },
@@ -176,7 +186,7 @@ test.describe("Demo trips & expenses linking (#517)", () => {
     await page.goto("/trips");
     const card = page.getByRole("link", { name: /mixed asset trip/i });
     await expect(card).toContainText("USDC");
-    await expect(card).toContainText("15.0000");
+    await expect(card).toContainText(/USDC\s*15\.00/);
     await expect(card).toContainText("XLM");
     await expect(card).toContainText("30.0000");
 

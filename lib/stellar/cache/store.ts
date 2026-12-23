@@ -57,6 +57,8 @@ export class BoundedMetadataCache {
         // If not expired
         if (now < cached.expiresAt) {
           cached.lastAccessedAt = now;
+          this.entries.delete(key);
+          this.entries.set(key, cached);
           cached.hitCount++;
 
           if (cached.isNegative) {
@@ -146,6 +148,8 @@ export class BoundedMetadataCache {
     }
 
     cached.lastAccessedAt = now;
+    this.entries.delete(key);
+    this.entries.set(key, cached);
     return {
       entry: cached,
       isStale: now >= cached.staleAt,
@@ -342,23 +346,16 @@ export class BoundedMetadataCache {
       lastAccessedAt: now,
     };
 
+    this.entries.delete(key);
     this.entries.set(key, entry);
     this.writes++;
     return entry;
   }
 
   private evictLru(): void {
-    let oldestKey: string | null = null;
-    let oldestAccess = Infinity;
-
-    for (const [key, entry] of this.entries.entries()) {
-      if (entry.lastAccessedAt < oldestAccess) {
-        oldestAccess = entry.lastAccessedAt;
-        oldestKey = key;
-      }
-    }
-
-    if (oldestKey) {
+    // Map order breaks ties even when several reads share one millisecond.
+    const oldestKey = this.entries.keys().next().value;
+    if (oldestKey !== undefined) {
       this.entries.delete(oldestKey);
       this.evictions++;
     }

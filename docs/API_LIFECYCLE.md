@@ -8,4 +8,10 @@ For a breaking retirement, publish a migration guide and announce the deprecatio
 
 Every OpenAPI operation includes an `x-api-contract` declaration for authentication, pagination, error statuses, idempotency, and rate/page limits. Representative request, paginated response, and error fixtures live in `docs/api/fixtures/`.
 
+## Client migration for the existing v1 security requirements
+
+The compatibility snapshot now reflects the checks already enforced by the v1 handlers. Use a verified wallet session bearer token to list, create or revoke API tokens. Remove `wallet_address` from token creation requests. The verified session determines the wallet.
+
+Include an `Idempotency-Key` header on trip, expense, webhook and token writes, including deletes. Use a fresh UUID for each operation and reuse it for retries of the same payload. Store a newly issued token securely when you receive it. A replay omits the raw token.
+
 Bearer token endpoints are limited to 60 requests per minute per token and IP. Token management endpoints are limited to 20 requests per minute per wallet and IP. Collection endpoints accept a `limit` of at most 100 where pagination is supported; the OpenAPI declaration identifies the endpoint-specific paging parameters.

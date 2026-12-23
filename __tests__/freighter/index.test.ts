@@ -12,6 +12,7 @@ jest.mock("@stellar/freighter-api", () => ({
 }));
 
 jest.mock("@/lib/stellar/walletsKit", () => ({
+  WalletNetwork: { TESTNET: "Test SDF Network ; September 2015", PUBLIC: "Public Global Stellar Network ; September 2015" },
   getWalletsKit: () => ({
     openModal: (...args: unknown[]) => openModalMock(...args),
     setWallet: (...args: unknown[]) => setWalletMock(...args),

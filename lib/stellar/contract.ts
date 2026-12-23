@@ -17,7 +17,6 @@ import { resilientSorobanRpc, resilientHorizonRead } from "@/lib/stellar/resilie
 import { signXDR } from "@/lib/freighter";
 import {
   SOROBAN_RPC_URL,
-  HORIZON_URL,
   CONTRACT_ID,
   SETTLEMENT_ASSET_ID,
   NETWORK_PASSPHRASE,
@@ -181,32 +180,9 @@ async function loadAccount(
   publicKey: string,
   fallbackSequence?: string,
 ): Promise<Account> {
-  if (typeof fetch === "function") {
-    try {
-      const res = await resilientHorizonRead(async () => {
-        return fetch(
-          `${HORIZON_URL}/accounts/${publicKey}?_ts=${Date.now()}`,
-          { cache: "no-store", headers: { "Cache-Control": "no-cache" } },
-        );
-      });
-      if (res.status === 404 && fallbackSequence !== undefined) {
-        return new Account(publicKey, fallbackSequence);
-      }
-      if (res.ok) {
-        const data = (await res.json()) as { sequence: string };
-        return new Account(publicKey, data.sequence);
-      }
-    } catch (err) {
-      if (typeof fetch === "undefined" || (err instanceof ReferenceError)) {
-        // Fall back to server.loadAccount
-      } else {
-        throw err;
-      }
-    }
-  }
-
   try {
-    return (await server.loadAccount(publicKey)) as unknown as Account;
+    const account = await resilientHorizonRead(() => server.loadAccount(publicKey));
+    return new Account(publicKey, account.sequenceNumber());
   } catch (err: unknown) {
     const is404 =
       (typeof err === "object" &&
@@ -221,9 +197,10 @@ async function loadAccount(
     if (is404 && fallbackSequence !== undefined) {
       return new Account(publicKey, fallbackSequence);
     }
-    throw new Error(
-      `Failed to load Stellar account. Verify your address is funded on testnet.`,
-    );
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (is404) throw new Error("Stellar account not found (404). Verify that the address is funded.");
+    if (status) throw new Error("Failed to load Stellar account (HTTP " + status + ").");
+    throw err;
   }
 }
 

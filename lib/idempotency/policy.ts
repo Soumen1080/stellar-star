@@ -71,6 +71,8 @@ export const IDEMPOTENCY_REQUIRED_ROUTES: Record<string, RequiredRoute> = {
 };
 
 export type ExemptionKind =
+  | "versioned"
+  | "draft"
   /** Cron-authenticated scheduled job; deduplicated by a natural key instead. */
   | "scheduled-job"
   /** Server derives its own idempotency key from on-chain facts. */
@@ -95,6 +97,31 @@ export interface ExemptRoute {
 
 /** Narrow, documented exemptions. Each says what protects it instead. */
 export const IDEMPOTENCY_EXEMPT_ROUTES: Record<string, ExemptRoute> = {
+  "/api/bookings/quote": {
+    methods: ["POST"],
+    kind: "draft",
+    reason: "Each request produces a separate expiring quote. Quotes reserve no seats and cannot collect a payment.",
+  },
+  "/api/bookings": {
+    methods: ["POST"],
+    kind: "versioned",
+    reason: "Unique quote IDs prevent duplicate bookings. Later commands require the current booking version.",
+  },
+  "/api/manage/destinations": {
+    methods: ["POST"],
+    kind: "versioned",
+    reason: "An expected revision and unique slug plus revision prevent a second append.",
+  },
+  "/api/manage/destinations/[id]/images": {
+    methods: ["POST", "PATCH", "DELETE"],
+    kind: "draft",
+    reason: "Asset hashes deduplicate stored content. Uploads can create separate gallery entries. Edits target explicit image IDs.",
+  },
+  "/api/manage/pricing": {
+    methods: ["POST"],
+    kind: "draft",
+    reason: "Drafts are distinct. Activation and retirement lock the price and check the previous state and overlapping schedules.",
+  },
   "/api/recurring/run": {
     methods: ["GET", "POST"],
     kind: "scheduled-job",

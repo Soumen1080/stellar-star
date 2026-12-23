@@ -1,5 +1,5 @@
 import {
-  ProviderRegistry,
+  providerRegistry,
   executeWithFailover,
   NoHealthyProviderError,
   IncompatibleProviderError,
@@ -8,14 +8,15 @@ import {
 } from "@/lib/routing";
 
 describe("Provider Health Routing & Fallback Architecture (#428)", () => {
-  let registry: ProviderRegistry;
+  const registry = providerRegistry;
 
   beforeEach(() => {
-    registry = new ProviderRegistry();
+    registry.reset();
     paymentSubmissionTracker.clear();
   });
 
   describe("Ordered Compatible Fallbacks", () => {
+    beforeEach(() => registry.getAll().forEach(p => registry.unregister(p.id)));
     it("routes to priority 1 primary provider when healthy", async () => {
       let p1Calls = 0;
       let p2Calls = 0;

@@ -50,8 +50,9 @@ describe("Guided Onboarding (#376)", () => {
 
       for (const topic of safeTopics) {
         const linkUrl = `/support?topic=${encodeURIComponent(topic)}`;
-        expect(linkUrl).not.toContain("trip_id");
-        expect(linkUrl).not.toContain("wallet");
+        const params = new URL(linkUrl, "https://example.com").searchParams;
+        expect([...params.keys()]).toEqual(["topic"]);
+        expect(params.get("topic")).toBe(topic);
         expect(containsSensitiveData(linkUrl)).toBe(false);
       }
     });

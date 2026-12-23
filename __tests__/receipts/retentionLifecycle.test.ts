@@ -29,14 +29,21 @@ test("purges expired and orphaned originals, drops private display data, and ret
   ];
   const query: { select: jest.Mock; neq: jest.Mock; or: jest.Mock; limit: jest.Mock } = { select: jest.fn(() => query), neq: jest.fn(() => query), or: jest.fn(() => query), limit: jest.fn(async () => ({ data: due, error: null })) };
   const updates: Array<{ patch: Record<string, unknown>; id: string }> = [];
+  const erasedPaths: string[] = [];
   const remove = jest.fn(async ([path]: string[]) => ({ error: path.endsWith("retry.jpg") ? new Error("storage unavailable") : null }));
-  const client = { storage: { from: () => ({ remove }) }, from: jest.fn().mockReturnValueOnce(query).mockImplementation(() => ({
-    update: (patch: Record<string, unknown>) => ({ eq: async (_key: string, id: string) => { updates.push({ patch, id }); return { error: null }; } }),
+  const client = { storage: { from: () => ({ remove }) }, from: jest.fn().mockReturnValueOnce(query).mockImplementation((table: string) => ({
+    select: () => ({ eq: (_key: string, id: string) => ({ maybeSingle: async () => ({ data: due.find(row => row.id === id), error: null }) }) }),
+    update: (patch: Record<string, unknown>) => ({ eq: async (_key: string, id: string) => {
+      if (table === "expense_receipts") updates.push({ patch, id });
+      if (table === "private_object_metadata" && patch.status === "erased") erasedPaths.push(id);
+      return { error: null };
+    } }),
   })) };
-  expect(await purgeExpiredReceipts(client as never, { now })).toEqual({ purged: 2, failed: 1 });
+  expect(await purgeExpiredReceipts(client as never, { now })).toEqual({ purged: 2, failed: 1, abandonedCleaned: 0 });
   expect(query.or).toHaveBeenCalledWith(`retain_until.lte.${now.toISOString()},expense_id.is.null`);
   expect(updates.map((update) => update.id)).toEqual(["expired", "orphan"]);
   expect(updates[0].patch).toEqual(expect.objectContaining({ status: "removed", file_name: null, caption: null, removal_reason: "retention" }));
   expect(updates[1].patch.removal_reason).toBe("expense_deleted");
+  expect(erasedPaths).toEqual(["receipts/expired.jpg", "receipts/orphan.jpg"]);
   expect(remove).toHaveBeenCalledTimes(3);
 });

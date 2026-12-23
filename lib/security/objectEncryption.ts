@@ -494,12 +494,14 @@ export async function cryptoEraseObject(
     storagePath,
     actorWallet,
     requestId,
+    storageAlreadyRemoved = false,
     now = new Date(),
   }: {
     bucket: string;
     storagePath: string;
     actorWallet: string;
     requestId: string;
+    storageAlreadyRemoved?: boolean;
     now?: Date;
   },
 ): Promise<void> {
@@ -514,8 +516,10 @@ export async function cryptoEraseObject(
     })
     .eq("storage_path", storagePath);
 
-  // 2. Remove storage object
-  await serviceClient.storage.from(bucket).remove([storagePath]);
+  // Receipt retention checks deletion errors before erasing metadata.
+  if (!storageAlreadyRemoved) {
+    await serviceClient.storage.from(bucket).remove([storagePath]);
+  }
 
   // 3. Log crypto-erasure
   await logObjectAccess(serviceClient, {

@@ -29,6 +29,11 @@
     "proof:links": "node scripts/proof-link-check.js",
     "help:check": "node scripts/check-help-content.js",
     "gate:check": "node scripts/verify-mainnet-gate.js",
+    "supply-chain:locks": "node scripts/supply-chain.mjs verify-locks",
+    "supply-chain:secrets": "node scripts/supply-chain.mjs scan-secrets",
+    "supply-chain:deps": "node scripts/supply-chain.mjs scan-deps",
+    "supply-chain:provenance": "node scripts/supply-chain.mjs provenance",
+    "supply-chain:verify": "node scripts/supply-chain.mjs verify",
     "release:scorecard": "tsx scripts/release-scorecard.ts evaluate",
     "release:evidence": "tsx scripts/release-scorecard.ts collect",
     "release:audit:verify": "tsx scripts/release-scorecard.ts verify-audit",
@@ -97,6 +102,12 @@
     "typescript": "^5"
   },
   "overrides": {
+    "@stellar/stellar-sdk": {
+      "axios": "1.23.0"
+    },
+    "@stellar/freighter-api": {
+      "semver": "7.8.6"
+    },
     "postcss": "$postcss"
   }
 }

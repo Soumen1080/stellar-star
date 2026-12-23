@@ -40,9 +40,6 @@ jobs:
       NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-key
       SUPABASE_JWT_SECRET: dev-local-jwt-secret-not-for-production-use
-      # Injected from secrets — live tests skip gracefully if absent
-      TESTNET_PAYER_SECRET: ${{ secrets.TESTNET_PAYER_SECRET }}
-      TESTNET_RECIPIENT_SECRET: ${{ secrets.TESTNET_RECIPIENT_SECRET }}
 
     steps:
       - name: Checkout
@@ -51,11 +48,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
 
+      - name: Select and verify npm
+        run: |
+          npm install --global --ignore-scripts "$(node -p 'require("./package.json").packageManager')"
+          npm run check:runtime
+
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --include=optional
 
       # ── Optional re-provisioning (manual dispatch only) ─────────────────────
       - name: Provision testnet accounts
@@ -65,18 +67,6 @@ jobs:
           # Provisioning uses Friendbot — no secrets needed
           NODE_ENV: test
 
-      # ── Infrastructure check ────────────────────────────────────────────────
-      - name: Check if live secrets are configured
-        id: secrets_check
-        run: |
-          if [ -z "$TESTNET_PAYER_SECRET" ]; then
-            echo "::warning::TESTNET_PAYER_SECRET is not set — live tests will be skipped"
-            echo "secrets_present=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "secrets_present=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      # ── Install Playwright ──────────────────────────────────────────────────
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
@@ -88,14 +78,13 @@ jobs:
         run: npx playwright test --project=live
         env:
           CI: true
-        # Don't mark the workflow as failed if secrets are absent (tests will skip)
-        continue-on-error: ${{ steps.secrets_check.outputs.secrets_present == 'false' }}
+          TESTNET_PAYER_SECRET: ${{ inputs.re_provision != 'true' && secrets.TESTNET_PAYER_SECRET || '' }}
+          TESTNET_RECIPIENT_SECRET: ${{ inputs.re_provision != 'true' && secrets.TESTNET_RECIPIENT_SECRET || '' }}
 
       # ── Teardown ────────────────────────────────────────────────────────────
       - name: Teardown testnet fixtures
         if: always()
         run: npm run e2e:teardown
-        continue-on-error: true
 
       # ── Artifacts ───────────────────────────────────────────────────────────
       - name: Upload Playwright report
@@ -113,13 +102,3 @@ jobs:
           name: live-network-traces
           path: test-results/
           retention-days: 7
-
-      - name: Upload fixture metadata
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-network-fixtures-meta
-          # Only the fixture file (contains public keys + timestamps, no secrets)
-          path: e2e/.testnet-fixtures.json
-          retention-days: 7
-          if-no-files-found: ignore

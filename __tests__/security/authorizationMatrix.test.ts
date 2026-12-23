@@ -23,8 +23,8 @@ process.env.NEXT_PUBLIC_CONTRACT_ID = "CBS2BJQ4ZC2ZSAZ5XS47BGC6Q7VTMJA4SE2PVHFXG
 process.env.NEXT_PUBLIC_SETTLEMENT_ASSET_ID = "native";
 process.env.SETTLEMENT_ORACLE_SECRET = "SDWTY7W7KOGCSUQ3Q5W7V7C44EAKF4S3Z5K2SULOHCVX27QZ2V3UMLOC";
 
-const WALLET_CREATOR = "GA2W6L4XWNX2Z2O7MFR32CQ7E3N4A3B4C5D6E7F8G9H0J1K2L3M4N5P6";
-const WALLET_MEMBER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+const WALLET_CREATOR = "GDQAXCC66ZI3RLPA72TTWGI2MN6K4LH3JEM6NKXKR7LPJ3R7OYIJF5LV";
+const WALLET_MEMBER = "GBXGQJWVLWOYHFLVTKWV5FGHA3LNYY2JQKM7OAJAUEQFU6LPCSEFVXON";
 const WALLET_UNRELATED = "GCAX6Y4Z2ABCDEF1234567890ABCDEF1234567890ABCDEF123456789";
 
 describe("Data Boundary Authorization Matrix (#311)", () => {
@@ -34,23 +34,23 @@ describe("Data Boundary Authorization Matrix (#311)", () => {
     const setupSql = fs.readFileSync(path.join(rootDir, "supabase-setup.sql"), "utf8");
 
     it("restricts trip reading to authenticated creator and members", () => {
-      expect(setupSql).toContain('CREATE POLICY "trips_select_members" ON public.trips');
+      expect(setupSql).toContain('CREATE POLICY trips_select_members ON public.trips');
       expect(setupSql).toContain("member_wallets @> ARRAY[public.current_wallet()]");
     });
 
     it("restricts trip deletion exclusively to the trip creator", () => {
-      expect(setupSql).toContain('CREATE POLICY "trips_delete_creator" ON public.trips');
-      expect(setupSql).toContain("FOR DELETE USING (created_by_wallet = public.current_wallet())");
+      expect(setupSql).toContain('CREATE POLICY trips_delete_owner ON public.trips');
+      expect(setupSql).toContain("USING (public.current_wallet() IS NOT NULL AND created_by_wallet = public.current_wallet())");
     });
 
     it("restricts expense reading to group participants", () => {
-      expect(setupSql).toContain('CREATE POLICY "expenses_select_members" ON public.expenses');
+      expect(setupSql).toContain('CREATE POLICY expenses_select_members ON public.expenses');
       expect(setupSql).toContain("member_wallets @> ARRAY[public.current_wallet()]");
     });
 
-    it("restricts expense deletion exclusively to the expense creator", () => {
-      expect(setupSql).toContain('CREATE POLICY "expenses_delete_creator" ON public.expenses');
-      expect(setupSql).toContain("FOR DELETE USING (created_by_wallet = public.current_wallet())");
+    it("requires expense management permission for deletion", () => {
+      expect(setupSql).toContain('CREATE POLICY expenses_delete_authorized ON public.expenses');
+      expect(setupSql).toContain("USING (public.expense_has_permission(id, 'expenses.manage'))");
     });
 
     it("prevents anonymous execution of update_expense_versioned and mark_share_paid", () => {
@@ -175,7 +175,7 @@ describe("Data Boundary Authorization Matrix (#311)", () => {
       const clientTsPath = path.join(rootDir, "lib", "supabase", "client.ts");
       const clientTs = fs.readFileSync(clientTsPath, "utf8");
 
-      expect(clientTs).toContain("Authorization: `Bearer ${token}`");
+      expect(clientTs).toContain("accessToken: async () => getAccessToken()");
       expect(clientTs).toContain("createClient");
     });
   });

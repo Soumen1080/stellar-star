@@ -61,8 +61,9 @@ describe("First-Settlement Checklist (#376)", () => {
 
       for (const topic of checklistTopics) {
         const link = `/support?topic=${encodeURIComponent(topic)}`;
-        expect(link).not.toContain("trip_id");
-        expect(link).not.toContain("wallet");
+        const params = new URL(link, "https://example.com").searchParams;
+        expect([...params.keys()]).toEqual(["topic"]);
+        expect(params.get("topic")).toBe(topic);
         expect(containsSensitiveData(link)).toBe(false);
       }
     });

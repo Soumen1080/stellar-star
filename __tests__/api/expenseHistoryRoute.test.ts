@@ -3,6 +3,12 @@ import { GET, POST } from "@/app/api/expenses/route";
 import { signWalletSession } from "@/lib/supabase/serverAuth";
 import { searchExpenseHistory } from "@/lib/supabase/queries";
 
+jest.mock("@/lib/supabase/server", () => ({
+  isServerSupabaseConfigured: () => true,
+  createServerClientForToken: (token: string) => ({ token }),
+  createServiceRoleClient: () => null,
+}));
+
 jest.mock("@/lib/supabase/queries", () => {
   const actual = jest.requireActual("@/lib/supabase/queries");
   return {
