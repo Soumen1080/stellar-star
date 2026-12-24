@@ -7,10 +7,10 @@ edition = "2021"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-soroban-sdk = { version = "21.7.6" }
+soroban-sdk = { version = "30.0.0" }
 
 [dev-dependencies]
-soroban-sdk = { version = "21.7.6", features = ["testutils"] }
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
 # Already in the lock file via soroban-sdk's testutils; used only by the
 # adversarial attestation tests to play the role of the oracle signer.
 ed25519-dalek = { version = "2.2.0", default-features = false }
