@@ -106,7 +106,19 @@ The production CI gate checks the paths, methods, cadences and authentication in
 | Job | Purpose | Production path and cadence (UTC) | Methods and authentication | Completion evidence |
 | --- | --- | --- | --- | --- |
 | Idempotency retention cleanup | Redact expired replay data and purge expired audit records and stale claims | `/api/idempotency/cleanup`, daily at 04:15 (`15 4 * * *`) | `GET` for Cron, `POST` also supported. `Authorization: Bearer $CRON_SECRET` | Runtime log `[idempotency:cleanup]` with `event: run-succeeded`, request ID and purge counts |
-| Settlement reconciliation | Verify due settlements and repair missing records under queue leases | `/api/settlement/reconciliation-worker/cron`, every five minutes (`*/5 * * * *`) | `GET` with `Authorization: Bearer $CRON_SECRET` | Scheduled row in `reconciliation_worker_runs` with `outcome = 'succeeded'`, or matching `[reconciliation:run]` log |
+| Settlement reconciliation | Verify due settlements and repair missing records under queue leases | `/api/settlement/reconciliation-worker/cron`, daily during the 06:00 UTC hour (`0 6 * * *`) | `GET` with `Authorization: Bearer $CRON_SECRET` | Scheduled row in `reconciliation_worker_runs` with `outcome = 'succeeded'`, or matching `[reconciliation:run]` log |
+| Webhook dispatch | Process up to ten queued deliveries | `/api/webhooks/dispatch`, daily during the 07:00 UTC hour (`0 7 * * *`) | `GET` with `Authorization: Bearer $CRON_SECRET` when `WEBHOOK_DISPATCH_SECRET` is unset | HTTP 200 with a processed count |
+
+#### Frequent worker runs
+
+[Vercel Hobby](https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing) allows one invocation per job per day, anywhere in the specified UTC hour. Daily runs alone can leave a backlog and delay retries. For frequent processing, create two HTTP jobs in [Supabase Cron](https://supabase.com/docs/guides/cron) against the production HTTPS origin. Use Vault for secrets and disable redirects on the caller.
+
+| Schedule | GET path | Authorization header |
+| --- | --- | --- |
+| `*/5 * * * *` | `/api/settlement/reconciliation-worker/cron` | `Bearer <CRON_SECRET>` |
+| `* * * * *` | `/api/webhooks/dispatch` | `Bearer <WEBHOOK_DISPATCH_SECRET>` if configured, otherwise `Bearer <CRON_SECRET>` |
+
+Verify HTTP 200 responses and check the worker records. If Vercel also runs webhook dispatch, leave `WEBHOOK_DISPATCH_SECRET` unset so the endpoint accepts Vercel's `CRON_SECRET`. A separate dispatch secret takes precedence and makes the daily Vercel request return 401.
 
 To find the last successful cleanup, open the Vercel project's **Observability → Schedules → Cron Jobs**, select **View Logs** for the cleanup path, and find the latest `run-succeeded` event. Zero values for `redacted`, `deleted` and `stalePendingDeleted` indicate a successful sweep with no database work. A `run-failed` event or a non-2xx response requires investigation. [Vercel Cron Job logs](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs#cron-jobs-logs)
 

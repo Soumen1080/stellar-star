@@ -23,11 +23,18 @@ const jobs = [
   {
     name: "Settlement reconciliation",
     path: "/api/settlement/reconciliation-worker/cron",
-    schedule: "*/5 * * * *",
+    schedule: "0 6 * * *",
     methods: ["GET"],
     handlers: reconciliation,
   },
 ];
+
+it("keeps all Vercel jobs within the Hobby daily limit", () => {
+  expect(config.crons).toContainEqual({ path: "/api/webhooks/dispatch", schedule: "0 7 * * *" });
+  for (const cron of config.crons ?? []) {
+    expect(cron.schedule).toMatch(/^([0-9]|[1-5][0-9]) ([0-9]|1[0-9]|2[0-3]) \* \* \*$/);
+  }
+});
 
 let previousSecret: string | undefined;
 beforeEach(() => {

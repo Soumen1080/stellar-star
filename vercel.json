@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm ci --ignore-scripts --include=optional",
   "crons": [
     {
       "path": "/api/recurring/run",
@@ -19,11 +20,11 @@
     },
     {
       "path": "/api/settlement/reconciliation-worker/cron",
-      "schedule": "*/5 * * * *"
+      "schedule": "0 6 * * *"
     },
     {
       "path": "/api/webhooks/dispatch",
-      "schedule": "* * * * *"
+      "schedule": "0 7 * * *"
     }
   ]
 }
