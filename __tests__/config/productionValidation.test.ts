@@ -20,6 +20,48 @@ describe("Production Configuration Validation (CI & Startup)", () => {
   const VALID_MAINNET_POOL_CONTRACT = "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
   const VALID_PUBLIC_URL = "https://stellar-star.app";
 
+  describe("Hosted TESTNET", () => {
+    const hosted = {
+      NODE_ENV: "production",
+      STELLAR_DEPLOYMENT_MODE: "testnet",
+      NEXT_PUBLIC_STELLAR_NETWORK: "TESTNET",
+      NEXT_PUBLIC_CONTRACT_ID: TESTNET_DEMO_CONTRACT,
+      NEXT_PUBLIC_SITE_URL: VALID_PUBLIC_URL,
+    };
+
+    it("allows an explicitly offline optimized build and reports unavailable features", () => {
+      const result = validateConfig(hosted);
+      expect(result.errors).toEqual([]);
+      expect(result.warnings.join(" ")).toMatch(/Offline TESTNET/);
+    });
+
+    it("keeps mainnet release checks mandatory", () => {
+      expect(validateConfig(hosted, { isProduction: true }).valid).toBe(false);
+      expect(validateConfig({ ...hosted, PRODUCTION_CHECK: "1" }).valid).toBe(false);
+      expect(validateConfig({ ...hosted, STELLAR_DEPLOYMENT_MODE: "" }).valid).toBe(false);
+      expect(validateConfig({ ...hosted, NEXT_PUBLIC_STELLAR_NETWORK: "PUBLIC" }).valid).toBe(false);
+    });
+
+    it("requires server credentials as soon as Supabase is configured", () => {
+      const result = validateConfig({
+        ...hosted,
+        NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon",
+      });
+      expect(result.errors.join(" ")).toMatch(/SUPABASE_SERVICE_ROLE_KEY/);
+      expect(result.errors.join(" ")).toMatch(/JWT_SIGNING_KEYS/);
+    });
+
+    it.each([
+      { NEXT_PUBLIC_SITE_URL: "http://localhost:3000" },
+      { NEXT_PUBLIC_HORIZON_URL: CANONICAL_ENDPOINTS.PUBLIC.horizon },
+      { NEXT_PUBLIC_POOL_CONTRACT_ID: "placeholder" },
+      { NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY: "forbidden" },
+    ])("rejects unsafe hosted settings %j", (settings) => {
+      expect(validateConfig({ ...hosted, ...settings }).valid).toBe(false);
+    });
+  });
+
   describe("1. Valid Testnet Configuration", () => {
     it("accepts canonical testnet defaults with no errors", () => {
       const result = validateConfig({

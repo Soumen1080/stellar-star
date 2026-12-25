@@ -97,13 +97,24 @@ function validateConfig(env = process.env, options = {}) {
   const warnings = [];
 
   const rawNetwork = env.NEXT_PUBLIC_STELLAR_NETWORK?.trim() || "";
-  const isProduction =
-    Boolean(options.isProduction) ||
-    env.NODE_ENV === "production" ||
-    rawNetwork === "PUBLIC" ||
-    env.PRODUCTION_CHECK === "1";
+  const releaseCheck = Boolean(options.isProduction) ||
+    env.PRODUCTION_CHECK === "1" || env.VALIDATE_PRODUCTION === "1";
+  const hostedTestnet = env.STELLAR_DEPLOYMENT_MODE === "testnet" &&
+    rawNetwork === "TESTNET" && !releaseCheck;
+  const isProduction = releaseCheck || rawNetwork.toUpperCase() === "PUBLIC" ||
+    (env.NODE_ENV === "production" && !hostedTestnet);
+  const offline = hostedTestnet && !env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
+    !env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() && !env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 
-  if (isProduction) {
+  if (env.STELLAR_DEPLOYMENT_MODE === "testnet" && rawNetwork !== "TESTNET") {
+    errors.push('Hosted testnet requires NEXT_PUBLIC_STELLAR_NETWORK="TESTNET".');
+  }
+  if (offline) {
+    warnings.push("Offline TESTNET build. Supabase authentication and storage are unavailable.");
+  } else if (hostedTestnet && (!env.NEXT_PUBLIC_SUPABASE_URL?.trim() || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim())) {
+    errors.push("Hosted testnet requires both the Supabase URL and anonymous key when using Supabase.");
+  }
+  if (isProduction || (hostedTestnet && !offline)) {
     if (!env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
       errors.push("Production requires SUPABASE_SERVICE_ROLE_KEY for server-side tenant quota enforcement.");
     }
@@ -234,10 +245,11 @@ function validateConfig(env = process.env, options = {}) {
 
   // 5. Public App URL Validation
   const siteUrl = env.NEXT_PUBLIC_SITE_URL?.trim() || "";
+  if (hostedTestnet && !siteUrl) errors.push("Hosted testnet requires NEXT_PUBLIC_SITE_URL.");
   if (siteUrl) {
     try {
       const parsed = new URL(siteUrl);
-      if (isProduction) {
+      if (isProduction || hostedTestnet) {
         if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
           errors.push(
             `Production deployment rejects localhost NEXT_PUBLIC_SITE_URL ("${siteUrl}"). Must be a public HTTPS URL.`
@@ -290,20 +302,15 @@ function validateConfig(env = process.env, options = {}) {
  * CLI Entry point
  */
 function runCli() {
-  const isProduction =
-    process.argv.includes("--production") ||
-    process.env.NODE_ENV === "production" ||
-    process.env.NEXT_PUBLIC_STELLAR_NETWORK === "PUBLIC" ||
-    process.env.PRODUCTION_CHECK === "1";
+  const result = validateConfig(process.env, { isProduction: process.argv.includes("--production") });
+  const { isProduction } = result.summary;
 
   console.log("=====================================================");
   console.log("    Stellar-star Deployment Configuration Validator   ");
   console.log("=====================================================");
   console.log(`Target Network : ${process.env.NEXT_PUBLIC_STELLAR_NETWORK || "TESTNET (default)"}`);
-  console.log(`Mode           : ${isProduction ? "PRODUCTION" : "DEVELOPMENT / TESTNET"}`);
+  console.log(`Mode           : ${isProduction ? "PRODUCTION" : "TESTNET"}`);
   console.log("-----------------------------------------------------");
-
-  const result = validateConfig(process.env, { isProduction });
 
   console.log("Configuration Elements Checked:");
   console.log(` - Network Setting  : ${result.summary.network}`);
